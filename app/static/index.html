@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="description" content="Kronos × TimesFM 3.0 台美股 5/10 日雙模型預測與 Gemini 白話解讀 PWA" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>PulseForecast · Kronos × TimesFM 3.0</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body data-color-mode="tw">
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">K×T</div>
+        <div class="brand-text">
+          <h1>PulseForecast</h1>
+          <p class="subtitle">Kronos ＋ TimesFM 3.0 台美股推演</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="installBtn" class="icon-pill hidden" aria-label="安裝至手機桌面">
+          安裝 App
+        </button>
+        <button type="button" id="colorModeBtn" class="icon-pill" title="切換紅漲綠跌／綠漲紅跌">
+          紅漲綠跌
+        </button>
+        <button type="button" id="openSettingsBtn" class="icon-pill primary-outline" aria-haspopup="dialog">
+          ⚙ 設定
+        </button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Live Server & Model Readiness Bar -->
+      <section class="status-strip" aria-label="服務與模型狀態">
+        <span id="healthBadge" class="status-dot loading">連線檢查中…</span>
+        <span id="kronosStatusBadge" class="mini-pill">Kronos: --</span>
+        <span id="timesfmStatusBadge" class="mini-pill">TimesFM 3.0: --</span>
+        <span id="authStatusBadge" class="mini-pill">API Key: --</span>
+      </section>
+
+      <!-- Query Form -->
+      <section class="query-card" aria-label="股票預測查詢">
+        <form id="forecastForm" class="query-form" novalidate>
+          <div class="input-row">
+            <label for="symbolInput" class="sr-only">輸入台股或美股代號</label>
+            <input
+              id="symbolInput"
+              name="symbol"
+              type="text"
+              inputmode="text"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              placeholder="輸入代號：2330、0050、8069、NVDA、AAPL"
+              required
+            />
+            <button type="submit" id="submitBtn" class="submit-btn">
+              <span class="btn-label">開始預測</span>
+            </button>
+          </div>
+
+          <div class="controls-row">
+            <div class="horizon-toggle" role="group" aria-label="預測天數">
+              <button type="button" class="seg-btn active" data-horizon="5" aria-pressed="true">未來 5 日</button>
+              <button type="button" class="seg-btn" data-horizon="10" aria-pressed="false">未來 10 日</button>
+            </div>
+
+            <label class="ai-switch">
+              <input type="checkbox" id="includeAiCheck" checked />
+              <span>Gemini 白話解讀</span>
+            </label>
+
+            <button type="button" id="forceRefreshBtn" class="ghost-btn" title="略過今日快取重新推論">
+              ↻ 重算
+            </button>
+          </div>
+
+          <div class="chips-wrap" aria-label="常用台美股快選">
+            <span class="chips-label">快選：</span>
+            <div id="quickChips" class="chips-list"></div>
+          </div>
+        </form>
+
+        <div id="errorBanner" class="alert-banner hidden" role="alert" aria-live="assertive"></div>
+        <div id="loadingBanner" class="loading-banner hidden" role="status" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="loadingText">正在抓取台美股日 K 並同步推演 Kronos 與 TimesFM 3.0…</span>
+        </div>
+      </section>
+
+      <!-- Empty Welcome State -->
+      <section id="emptyState" class="empty-state">
+        <div class="empty-card">
+          <h2>輸入任意台股或美股代號，一次看懂雙模型預測</h2>
+          <ul>
+            <li><strong>Kronos-small</strong>：專為金融 K 線量價形態預訓練，輸出未來 5/10 日 K 線與 15%–85% 區間。</li>
+            <li><strong>TimesFM 3.0</strong>：Google Research 多變量時間序列模型，納入大盤與 VIX 共變數，輸出 p10–p90 機率帶。</li>
+            <li><strong>Gemini 白話解讀</strong>：自動對比兩顆模型的共識與分歧，整理成手機好讀的重點與觀察價位。</li>
+          </ul>
+          <p class="hint-note">
+            首次使用若後端已啟用保護，請點右上角「⚙ 設定」填入您的 API Key（僅保存在此手機本機）。
+          </p>
+        </div>
+      </section>
+
+      <!-- Result Dashboard -->
+      <section id="resultSection" class="result-section hidden" aria-live="polite">
+        <!-- Stock Header -->
+        <article class="stock-hero">
+          <div class="hero-left">
+            <div class="hero-badges">
+              <span id="resMarketBadge" class="market-badge">TW</span>
+              <span id="resExchange" class="meta-chip">TWSE</span>
+              <span id="resCacheBadge" class="meta-chip">即時推演</span>
+              <button type="button" id="pinFavoriteBtn" class="pin-btn" aria-label="加入或移除快選">☆ 收藏</button>
+            </div>
+            <h2 id="resTitle" class="hero-title">2330 · 台積電</h2>
+            <p id="resSubline" class="hero-sub">基準收盤日 2026-12-25 · 單日護欄 ±10%</p>
+          </div>
+          <div class="hero-right">
+            <div id="resLastClose" class="hero-price">NT$1,050.00</div>
+            <div id="resDayChange" class="hero-change">+1.45%</div>
+          </div>
+        </article>
+
+        <!-- Dual-Model Consensus + Individual Metric Cards -->
+        <div class="kpi-grid">
+          <article class="kpi-card consensus-card">
+            <div class="kpi-head">
+              <span class="kpi-label">雙模型共識</span>
+              <span id="resConfidenceBadge" class="conf-badge">高共識</span>
+            </div>
+            <div id="resAgreement" class="kpi-main">雙多共振</div>
+            <div id="resConsensusPrice" class="kpi-sub">平均目標 --</div>
+            <div id="resSpreadLine" class="kpi-foot">模型差距 --</div>
+          </article>
+
+          <article class="kpi-card kronos-card">
+            <div class="kpi-head">
+              <span class="kpi-label"><i class="dot dot-kronos"></i>Kronos-small</span>
+              <span id="resKronosDir" class="dir-badge">--</span>
+            </div>
+            <div id="resKronosPrice" class="kpi-main">--</div>
+            <div id="resKronosPct" class="kpi-sub">--</div>
+            <div id="resKronosBand" class="kpi-foot">15–85% 區間：--</div>
+          </article>
+
+          <article class="kpi-card timesfm-card">
+            <div class="kpi-head">
+              <span class="kpi-label"><i class="dot dot-timesfm"></i>TimesFM 3.0</span>
+              <span id="resTimesfmDir" class="dir-badge">--</span>
+            </div>
+            <div id="resTimesfmPrice" class="kpi-main">--</div>
+            <div id="resTimesfmPct" class="kpi-sub">--</div>
+            <div id="resTimesfmBand" class="kpi-foot">p10–p90 區間：--</div>
+          </article>
+        </div>
+
+        <!-- Gemini Plain-Language Summary Card -->
+        <article class="ai-card">
+          <div class="ai-header">
+            <div class="ai-title-wrap">
+              <span class="ai-spark" aria-hidden="true">✦</span>
+              <h3>雙模型白話解讀摘要</h3>
+            </div>
+            <span id="resAiSourceBadge" class="meta-chip">Gemini</span>
+          </div>
+          <p id="resAiHeadline" class="ai-headline">--</p>
+          <p id="resAiSummary" class="ai-body">--</p>
+          <div id="resAiWatch" class="ai-watch hidden"></div>
+          <div class="ai-columns">
+            <div class="ai-col">
+              <h4>重點訊號</h4>
+              <ul id="resAiSignals" class="ai-list"></ul>
+            </div>
+            <div class="ai-col">
+              <h4>風險提醒</h4>
+              <ul id="resAiRisks" class="ai-list risk-list"></ul>
+            </div>
+          </div>
+          <p id="resAiWarning" class="ai-warning hidden"></p>
+        </article>
+
+        <!-- Interactive Chart Card -->
+        <article class="chart-card">
+          <div class="chart-header">
+            <div>
+              <h3>歷史收盤 ＋ 未來 <span id="chartHorizonLabel">5</span> 日雙模型走勢圖</h3>
+              <p class="chart-hint">手指滑動或點擊圖表可檢視每日預測價與區間</p>
+            </div>
+            <div class="chart-legend" aria-label="圖表圖例">
+              <span><i class="legend-line hist"></i>歷史收盤</span>
+              <span><i class="legend-line kronos"></i>Kronos</span>
+              <span><i class="legend-line timesfm"></i>TimesFM 3.0</span>
+            </div>
+          </div>
+          <div id="chartTooltip" class="chart-tooltip">滑動圖表檢視逐日細節</div>
+          <div class="canvas-wrap">
+            <canvas id="forecastCanvas" aria-label="股票歷史與雙模型未來預測走勢圖"></canvas>
+          </div>
+        </article>
+
+        <!-- Responsive Daily Forecast Table -->
+        <article class="table-card">
+          <div
+            tabindex="0"
+            role="region"
+            aria-labelledby="forecast-table-caption"
+            class="table-wrapper"
+          >
+            <table id="dailyTable" class="forecast-table">
+              <caption id="forecast-table-caption">未來逐日預測價位與機率區間明細</caption>
+              <thead>
+                <tr>
+                  <th scope="col">交易日</th>
+                  <th scope="col">Kronos 預測</th>
+                  <th scope="col">Kronos 15–85%</th>
+                  <th scope="col">TimesFM 3.0 預測</th>
+                  <th scope="col">TimesFM p10–p90</th>
+                </tr>
+              </thead>
+              <tbody id="dailyTableBody"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <footer class="disclaimer-box">
+          <p id="resDisclaimer"></p>
+          <p id="resFooterMeta" class="footer-meta"></p>
+        </footer>
+      </section>
+    </main>
+  </div>
+
+  <!-- Settings Modal Dialog (Modern Web Guidance: closedby="any" + JS fallback) -->
+  <dialog id="settingsDialog" closedby="any" aria-labelledby="settingsDialogTitle">
+    <form id="settingsForm" method="dialog" class="dialog-form">
+      <div class="dialog-header">
+        <h2 id="settingsDialogTitle">連線與 API Key 設定</h2>
+        <button type="button" id="closeSettingsBtn" class="dialog-close" aria-label="關閉設定視窗">✕</button>
+      </div>
+
+      <div class="field-group">
+        <label for="apiBaseInput">後端伺服器網址（同網域可留空）</label>
+        <input
+          id="apiBaseInput"
+          type="url"
+          placeholder="留空即使用目前網址（例如 https://xxx.hf.space）"
+          autocomplete="off"
+        />
+        <small>直接開啟 Hugging Face Spaces 網址時留空即可。</small>
+      </div>
+
+      <div class="field-group">
+        <label for="appApiKeyInput">應用程式存取 API Key（X-API-Key）</label>
+        <input
+          id="appApiKeyInput"
+          type="password"
+          placeholder="輸入您在 Space Secrets 設定的 APP_API_KEY"
+          autocomplete="off"
+        />
+        <small>僅儲存在這支手機瀏覽器本機，用於驗證您的個人存取權限。</small>
+      </div>
+
+      <div class="field-group">
+        <label for="geminiApiKeyInput">個人 Gemini API Key（選填）</label>
+        <input
+          id="geminiApiKeyInput"
+          type="password"
+          placeholder="若後端已設定 GEMINI_API_KEY 則可留空"
+          autocomplete="off"
+        />
+        <small>留空會使用後端設定；若填入則本次查詢改用您的個人 Gemini Key。</small>
+      </div>
+
+      <div id="settingsStatus" class="settings-status" role="status" aria-live="polite"></div>
+
+      <div class="dialog-actions">
+        <button type="button" id="testConnBtn" class="ghost-btn">測試連線</button>
+        <button type="button" id="warmupBtn" class="ghost-btn">預熱雙模型</button>
+        <button type="submit" id="saveSettingsBtn" class="submit-btn">儲存設定</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/chart.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
