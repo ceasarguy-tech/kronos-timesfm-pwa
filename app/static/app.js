@@ -521,7 +521,7 @@
     if (h) {
       els.settingsStatus.textContent = `連線成功！Kronos=${stateLabel(h.models?.kronos?.state)}，TimesFM=${stateLabel(h.models?.timesfm?.state)}，Gemini=${h.geminiConfigured ? "後端已設定" : "未設定"}`;
     } else {
-      els.settingsStatus.textContent = "連線失敗，請檢查伺服器網址或等待 Hugging Face Space 喚醒。";
+      els.settingsStatus.textContent = "連線失敗，請檢查伺服器網址或等待後端容器喚醒。";
     }
   });
 

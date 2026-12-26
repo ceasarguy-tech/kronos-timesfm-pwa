@@ -30,37 +30,53 @@ pinned: false
 
 ---
 
-## 部署到 Hugging Face Spaces（免費 16GB RAM CPU）
+## 推薦部署：Modal.com（免費 Starter 方案，每月送 $30 免費額度）
 
-本專案已內建 Hugging Face Spaces 專用的 `README.md` YAML 標頭與 `Dockerfile`（監聽 Port `7860`、非 root `uid=1000`）。
+Modal 按秒計費、閒置 5 分鐘後自動縮減為 0（不計費），並透過 **Modal Volume** 永久快取 Kronos 與 TimesFM 3.0 模型權重，免付月費就能流暢執行 4 vCPU / 8 GiB RAM 容器。
 
-### 1. 先同意 TimesFM 3.0 模型條款
-前往 Hugging Face 的 [`google/timesfm-3.0-pytorch`](https://huggingface.co/google/timesfm-3.0-pytorch) 頁面登入並同意授權條款（個人研究／非商業用途免費），接著至 Hugging Face **Settings → Access Tokens** 建立一把 **Read** 權限的 `HF_TOKEN`。
+### 步驟 1：先同意 TimesFM 3.0 模型條款並取得 `HF_TOKEN`
+1. 登入 Hugging Face，前往 [`google/timesfm-3.0-pytorch`](https://huggingface.co/google/timesfm-3.0-pytorch) 點選 **Agree and access repository**。
+2. 到 Hugging Face **Settings → Access Tokens → + Create new token**，建立一把 **Read** 權限的 Token（`hf_...`）。
 
-### 2. 建立 Docker Space 並連結本 Repo
-1. 到 [Hugging Face Spaces](https://huggingface.co/new-space) 建立新 Space：
-   - **Space SDK**：選擇 **Docker → Blank**
-   - **Space Hardware**：選擇免費 **CPU basic · 2 vCPU · 16 GB RAM**
-   - **Visibility**：建議設為 **Private**（或 Public 搭配強 `APP_API_KEY`）
-2. 在 Space 的 **Settings → Variables and secrets → New secret** 新增以下三個 Secrets：
+### 步驟 2：在 Modal 建立帳號與 Secret
+1. 前往 [Modal.com](https://modal.com) 註冊免費 Starter 帳號（含每月 `$30` 免費算力額度）。
+2. 在 Modal 左側選單點 **Secrets → Create new secret → Custom**：
+   - **Secret Name** 請務必填為：`pulseforecast-secrets`
+   - 新增以下三個 Key / Value：
 
-| Secret 名稱 | 必填 | 說明 |
+| Key | 必填 | 說明 |
 | :--- | :---: | :--- |
-| `APP_API_KEY` | 必填 | 您自訂的密碼／存取金鑰（例如 32 字元亂數），於手機 PWA「⚙ 設定」輸入一次即可 |
-| `HF_TOKEN` | 必填 | 您的 Hugging Face Read Token（用於下載 gated 的 `google/timesfm-3.0-pytorch`） |
-| `GEMINI_API_KEY` | 建議 | Google AI Studio 的 Gemini API Key（未填時也可在手機 PWA 設定頁各自填入） |
+| `APP_API_KEY` | 必填 | 您自訂的保護密碼（手機 PWA 開啟「⚙ 設定」時輸入一次） |
+| `HF_TOKEN` | 必填 | 步驟 1 取得的 Hugging Face Read Token（`hf_...`） |
+| `GEMINI_API_KEY` | 建議 | Google AI Studio 的 Gemini API Key（生成雙模型白話摘要用） |
 
-3. 將本 GitHub Repo 推送到您的 Hugging Face Space（或設定 GitHub Actions 自動同步）：
+### 步驟 3：免安裝本機工具，直接用 GitHub Actions 一鍵部署（推薦）
+1. 在 Modal 右上角頭像 → **Settings → API Tokens → New Token**，取得 `MODAL_TOKEN_ID`（`ak-...`）與 `MODAL_TOKEN_SECRET`（`as-...`）。
+2. 打開本 GitHub Repo 的 **Settings → Secrets and variables → Actions → New repository secret**，新增：
+   - `MODAL_TOKEN_ID`
+   - `MODAL_TOKEN_SECRET`
+3. 切到 GitHub 的 **Actions** 分頁 → 點 **Deploy to Modal** → 按 **Run workflow**（勾選 `prewarm_weights` 順便把雙模型權重預先存進 Modal Volume）。
+4. 部署完成後，在 Actions Log（或 Modal Dashboard → Apps → `pulseforecast`）就能看到專屬 HTTPS 網址：
+   `https://<您的Modal帳號>--pulseforecast-web.modal.run`
 
-```bash
-git remote add hf https://huggingface.co/spaces/<您的HF帳號>/<Space名稱>
-git push hf main
-```
+> 若您習慣從電腦終端機手動部署，也可以直接執行：
+> ```bash
+> pip install modal
+> modal setup
+> modal deploy modal_app.py
+> modal run modal_app.py::download_weights   # 選填：預先下載權重至 Volume
+> ```
 
-### 3. 在 Android 手機安裝成桌面 App
-1. 使用手機 **Chrome** 開啟您的 Space 網址：`https://<您的HF帳號>-<Space名稱>.hf.space`
-2. 點右上角 **「⚙ 設定」**，貼上您設定的 `APP_API_KEY` 並點「測試連線」→「儲存設定」。
-3. 點右上角出現的 **「安裝 App」**（或 Chrome 選單「加到主畫面」），即可在手機桌面以全螢幕獨立 App 方式使用！
+### 步驟 4：在 Android 手機安裝成桌面 App
+1. 使用手機 **Chrome** 開啟您的 Modal 網址：`https://<您的Modal帳號>--pulseforecast-web.modal.run`
+2. 點右上角 **「⚙ 設定」**，貼上您設定的 `APP_API_KEY` → 點「測試連線」→「儲存設定」。
+3. 點右上角出現的 **「安裝 App」**（或 Chrome 選單「加到主畫面」），即可在桌面以全螢幕獨立 App 方式使用！
+
+---
+
+## 其他部署方式（Docker / Cloud Run / HF Spaces PRO）
+
+本專案同時保留標準 [Dockerfile](Dockerfile)（Port `7860`），可直接部署於 **Google Cloud Run**、自有 VPS 或 **Hugging Face Spaces（PRO）**。
 
 ---
 
@@ -86,7 +102,7 @@ pytest -v
 除 PWA 外，任何 Android 捷徑（HTTP Shortcuts）或腳本皆可直接呼叫：
 
 ```bash
-curl -X POST "https://<your-space>.hf.space/v1/forecast" \
+curl -X POST "https://<your-modal-user>--pulseforecast-web.modal.run/v1/forecast" \
   -H "Content-Type: application/json" \
   -H "X-API-Key: <YOUR_APP_API_KEY>" \
   -d '{"symbol": "2330", "horizon": 5, "include_ai_summary": true}'
