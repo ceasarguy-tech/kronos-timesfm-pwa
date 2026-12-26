@@ -120,7 +120,8 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      const history = (this.data.history || []).slice(-30);
+      const historyLimit = width < 460 ? 18 : 30;
+      const history = (this.data.history || []).slice(-historyLimit);
       const kDays = this.data.kronos?.status === "ok" ? this.data.kronos.days || [] : [];
       const tDays = this.data.timesfm?.status === "ok" ? this.data.timesfm.days || [] : [];
       const horizon = Math.max(kDays.length, tDays.length);
@@ -268,16 +269,45 @@
       drawForecastLine("tClose", "#38bdf8", false);
       drawForecastLine("kClose", "#f59e0b", true);
 
-      // X-axis date labels (start, split, end)
+      // X-axis date labels (start, split, end) with collision avoidance for narrow mobile screens
       ctx.fillStyle = "#64748b";
       ctx.font = "10.5px JetBrains Mono, monospace";
       ctx.textBaseline = "top";
-      const labelIndices = Array.from(new Set([0, splitIdx, timeline.length - 1]));
-      for (const idx of labelIndices) {
-        const p = this.points[idx];
-        const shortDate = String(p.date).slice(5);
-        ctx.textAlign = idx === 0 ? "left" : idx === timeline.length - 1 ? "right" : "center";
-        ctx.fillText(shortDate, p.x, pad.top + plotH + 8);
+      const labelY = pad.top + plotH + 8;
+      const startPt = this.points[0];
+      const splitPt = this.points[splitIdx];
+      const endPt = this.points[timeline.length - 1];
+
+      const startLabel = String(startPt.date).slice(5);
+      const splitLabel = String(splitPt.date).slice(5);
+      const endLabel = String(endPt.date).slice(5);
+
+      ctx.textAlign = "left";
+      ctx.fillText(startLabel, startPt.x, labelY);
+      const startRightEdge = startPt.x + ctx.measureText(startLabel).width + 8;
+
+      let endLeftEdge = Infinity;
+      if (timeline.length > 1) {
+        ctx.textAlign = "right";
+        ctx.fillText(endLabel, endPt.x, labelY);
+        endLeftEdge = endPt.x - ctx.measureText(endLabel).width - 8;
+      }
+
+      if (splitIdx > 0 && splitIdx < timeline.length - 1) {
+        const splitW = ctx.measureText(splitLabel).width;
+        const centeredLeft = splitPt.x - splitW / 2;
+        const centeredRight = splitPt.x + splitW / 2;
+        if (centeredLeft > startRightEdge && centeredRight < endLeftEdge) {
+          ctx.textAlign = "center";
+          ctx.fillText(splitLabel, splitPt.x, labelY);
+        } else {
+          // Place cleanly to the left of the split line or right-clamped before endLabel
+          const safeRight = Math.min(splitPt.x - 4, endLeftEdge);
+          if (safeRight - splitW > startRightEdge) {
+            ctx.textAlign = "right";
+            ctx.fillText(splitLabel, safeRight, labelY);
+          }
+        }
       }
 
       // Active crosshair highlight

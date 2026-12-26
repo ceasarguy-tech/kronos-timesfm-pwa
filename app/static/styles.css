@@ -831,14 +831,26 @@ body {
   font-family: var(--font-mono);
 }
 
+@media (max-width: 600px) {
+  .table-wrapper {
+    max-block-size: none;
+  }
+}
+
 @container (width < 560px) {
   .forecast-table,
+  .forecast-table caption,
   .forecast-table thead,
   .forecast-table tbody,
   .forecast-table tr,
   .forecast-table th,
   .forecast-table td {
     display: block;
+  }
+
+  .forecast-table caption {
+    inline-size: 100%;
+    white-space: normal;
   }
 
   .forecast-table thead {
