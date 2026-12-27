@@ -2,7 +2,8 @@
  * PulseForecast PWA client logic.
  * - IME-safe Enter submission (isComposing || keyCode === 229)
  * - Native <dialog closedby="any"> with light-dismiss fallback for browsers without closedBy
- * - Local-only API Key / Gemini API Key / Favorites / Color-mode persistence
+ * - Local Snapshot Vault (auto-save + auto-restore + pin archive + JSON backup)
+ * - Native Android PNG Snapshot Card Share (Web Share API) + Direct Download + Copy Summary
  * - Standard PWA Service Worker registration & beforeinstallprompt support
  */
 (function () {
@@ -17,6 +18,8 @@
   };
 
   const DEFAULT_FAVORITES = ["2330", "0050", "2317", "2454", "NVDA", "AAPL", "TSLA", "SPY"];
+  const { SnapshotVault, makeSnapshotId, buildShareText, renderSnapshotCardBlob } =
+    window.PulseSnapshot;
 
   const els = {
     form: document.getElementById("forecastForm"),
@@ -48,6 +51,22 @@
     testConnBtn: document.getElementById("testConnBtn"),
     warmupBtn: document.getElementById("warmupBtn"),
     pinFavoriteBtn: document.getElementById("pinFavoriteBtn"),
+    // Vault & snapshot controls
+    vaultDetails: document.getElementById("vaultDetails"),
+    vaultCountBadge: document.getElementById("vaultCountBadge"),
+    vaultFilterBtns: Array.from(document.querySelectorAll("[data-vault-filter]")),
+    vaultList: document.getElementById("vaultList"),
+    vaultEmptyHint: document.getElementById("vaultEmptyHint"),
+    exportVaultBtn: document.getElementById("exportVaultBtn"),
+    importVaultBtn: document.getElementById("importVaultBtn"),
+    importVaultFile: document.getElementById("importVaultFile"),
+    clearVaultBtn: document.getElementById("clearVaultBtn"),
+    shareCardBtn: document.getElementById("shareCardBtn"),
+    downloadCardBtn: document.getElementById("downloadCardBtn"),
+    copySummaryBtn: document.getElementById("copySummaryBtn"),
+    archiveSnapshotBtn: document.getElementById("archiveSnapshotBtn"),
+    shareSummarySource: document.getElementById("shareSummarySource"),
+    toastBar: document.getElementById("toastBar"),
     // Result elements
     resMarketBadge: document.getElementById("resMarketBadge"),
     resExchange: document.getElementById("resExchange"),
@@ -83,13 +102,26 @@
 
   let activeHorizon = 5;
   let lastPayload = null;
+  let activeSnapshotId = "";
+  let vaultFilter = "all";
   let deferredInstallPrompt = null;
   let isBusy = false;
+  let toastTimer = null;
 
   const chart = new window.DualForecastChart(
     document.getElementById("forecastCanvas"),
     document.getElementById("chartTooltip")
   );
+
+  function showToast(msg) {
+    if (!els.toastBar) return;
+    clearTimeout(toastTimer);
+    els.toastBar.textContent = msg;
+    els.toastBar.classList.add("visible");
+    toastTimer = setTimeout(() => {
+      els.toastBar.classList.remove("visible");
+    }, 2600);
+  }
 
   function getSettings() {
     const apiBase = (localStorage.getItem(STORAGE_KEYS.apiBase) || "").trim().replace(/\/+$/, "");
@@ -138,7 +170,24 @@
     const code = lastPayload.meta.displayCode;
     const favs = getFavorites();
     const pinned = favs.includes(code);
-    els.pinFavoriteBtn.textContent = pinned ? "★ 已收藏" : "☆ 收藏";
+    els.pinFavoriteBtn.textContent = pinned ? "★ 已在快選" : "☆ 加到快選";
+  }
+
+  function updateArchiveButton() {
+    if (!activeSnapshotId) return;
+    const entry = SnapshotVault.get(activeSnapshotId);
+    const archived = Boolean(entry?.pinned);
+    els.archiveSnapshotBtn.textContent = archived ? "📌 已封存" : "📌 封存快照";
+    els.archiveSnapshotBtn.classList.toggle("is-archived", archived);
+  }
+
+  function setHorizonUI(horizon) {
+    activeHorizon = Number(horizon) === 10 ? 10 : 5;
+    for (const btn of els.horizonBtns) {
+      const isActive = Number(btn.dataset.horizon) === activeHorizon;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-pressed", String(isActive));
+    }
   }
 
   function applyColorMode(mode) {
@@ -220,14 +269,112 @@
       }
       return h;
     } catch (_err) {
-      els.healthBadge.textContent = "● 無法連線後端";
+      els.healthBadge.textContent = "● 離線／待喚醒";
       els.healthBadge.className = "status-dot error";
       return null;
     }
   }
 
-  function renderResult(data) {
+  function renderVault() {
+    const all = SnapshotVault.list();
+    const pinnedCount = all.filter((x) => x.pinned).length;
+    els.vaultCountBadge.textContent =
+      pinnedCount > 0 ? `${all.length} 筆（📌 ${pinnedCount}）` : `${all.length} 筆`;
+
+    const visible = vaultFilter === "pinned" ? all.filter((x) => x.pinned) : all;
+    els.vaultList.innerHTML = "";
+    els.vaultEmptyHint.classList.toggle("hidden", visible.length > 0);
+    if (!visible.length) {
+      els.vaultEmptyHint.textContent =
+        vaultFilter === "pinned"
+          ? "目前沒有已封存的快照。點擊結果頁的「📌 封存快照」即可永久保留。"
+          : "尚未有查詢紀錄。每次預測完成後會自動存入本機，點一下即可離線秒開重看。";
+      return;
+    }
+
+    for (const item of visible) {
+      const d = item.data;
+      const meta = d.meta || {};
+      const cons = d.consensus || {};
+      const row = document.createElement("div");
+      row.className = "vault-item";
+      if (item.id === activeSnapshotId) row.classList.add("is-active");
+      if (item.pinned) row.classList.add("is-pinned");
+
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "vault-open-btn";
+      openBtn.addEventListener("click", () => {
+        SnapshotVault.setLastId(item.id);
+        renderResult(d, { fromLocalVault: true, savedAt: item.savedAt });
+        els.symbolInput.value = meta.displayCode || "";
+        setHorizonUI(d.horizon || 5);
+        els.vaultDetails.open = false;
+        showToast(`已載入 ${meta.displayCode}（${d.horizon}日）本機快照`);
+      });
+
+      const top = document.createElement("div");
+      top.className = "vault-item-top";
+      const codeEl = document.createElement("span");
+      codeEl.className = "vault-code";
+      codeEl.textContent = `${meta.displayCode || "--"} ${meta.name && meta.name !== meta.displayCode ? meta.name : ""}`.trim();
+      const hEl = document.createElement("span");
+      hEl.className = "vault-horizon";
+      hEl.textContent = `${d.horizon || 5}日`;
+      top.append(codeEl, hEl);
+
+      const mid = document.createElement("div");
+      mid.className = "vault-item-mid";
+      const agEl = document.createElement("span");
+      agEl.className = directionClass(cons.avgExpectedPct);
+      agEl.textContent = `${cons.agreement || "--"} ${formatSignedPct(cons.avgExpectedPct)}`;
+      const priceEl = document.createElement("span");
+      priceEl.textContent = formatPrice(meta.lastClose, meta.currency);
+      mid.append(agEl, priceEl);
+
+      const metaLine = document.createElement("div");
+      metaLine.className = "vault-item-meta";
+      metaLine.textContent = `基準 ${meta.asOf || "--"} · 存於 ${item.savedAt || "--"}`;
+
+      openBtn.append(top, mid, metaLine);
+
+      const actions = document.createElement("div");
+      actions.className = "vault-item-actions";
+
+      const pinBtn = document.createElement("button");
+      pinBtn.type = "button";
+      pinBtn.className = `vault-icon-btn ${item.pinned ? "pinned" : ""}`;
+      pinBtn.title = item.pinned ? "取消封存" : "封存永久保留";
+      pinBtn.setAttribute("aria-label", item.pinned ? "取消封存此快照" : "封存此快照");
+      pinBtn.textContent = item.pinned ? "📌" : "☆";
+      pinBtn.addEventListener("click", () => {
+        const next = SnapshotVault.togglePin(item.id);
+        renderVault();
+        updateArchiveButton();
+        showToast(next ? "已封存快照（不會被自動清除）" : "已取消封存");
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "vault-icon-btn";
+      delBtn.title = "刪除紀錄";
+      delBtn.setAttribute("aria-label", "刪除此筆快照");
+      delBtn.textContent = "✕";
+      delBtn.addEventListener("click", () => {
+        SnapshotVault.remove(item.id);
+        renderVault();
+        updateArchiveButton();
+      });
+
+      actions.append(pinBtn, delBtn);
+      row.append(openBtn, actions);
+      els.vaultList.appendChild(row);
+    }
+  }
+
+  function renderResult(data, opts = {}) {
     lastPayload = data;
+    activeSnapshotId = makeSnapshotId(data);
     const { meta, kronos, timesfm, consensus, aiSummary, horizon } = data;
     const cur = meta.currency;
 
@@ -237,9 +384,13 @@
     els.resMarketBadge.textContent = meta.market === "TW" ? "台股 TW" : "美股 US";
     els.resMarketBadge.className = `market-badge ${meta.market === "TW" ? "tw" : ""}`;
     els.resExchange.textContent = meta.exchange;
-    els.resCacheBadge.textContent = data.cached
-      ? `快取命中 · ${data.totalLatencySec}s`
-      : `即時推演 · ${data.totalLatencySec}s`;
+    if (opts.fromLocalVault) {
+      els.resCacheBadge.textContent = `本機記憶 · ${opts.savedAt || "離線可用"}`;
+    } else {
+      els.resCacheBadge.textContent = data.cached
+        ? `伺服器快取 · ${data.totalLatencySec}s`
+        : `即時推演 · ${data.totalLatencySec}s`;
+    }
 
     els.resTitle.textContent = `${meta.displayCode} · ${meta.name}`;
     const covText = meta.covariateIndices?.length ? ` · 共變數 ${meta.covariateIndices.join("+")}` : "";
@@ -248,6 +399,9 @@
     els.resDayChange.textContent =
       meta.changePct != null ? `前日 ${formatSignedPct(meta.changePct)}` : "--";
     els.resDayChange.className = `hero-change ${directionClass(meta.changePct)}`;
+
+    // Keep shareable text summary synced in hidden textarea for declarative --copy command
+    els.shareSummarySource.value = buildShareText(data);
 
     // Consensus KPI
     els.resConfidenceBadge.textContent = consensus.confidenceLabel;
@@ -375,6 +529,8 @@
     els.resDisclaimer.textContent = data.disclaimer;
     els.resFooterMeta.textContent = `生成時間 ${data.generatedAt} · Kronos ${kronos.latencySec ?? "--"}s · TimesFM ${timesfm.latencySec ?? "--"}s`;
     updatePinButton();
+    updateArchiveButton();
+    renderVault();
   }
 
   async function runForecast(forceRefresh = false) {
@@ -419,13 +575,144 @@
         throw new Error(body.detail || `查詢失敗（HTTP ${resp.status}）`);
       }
 
-      renderResult(body);
+      SnapshotVault.save(body);
+      renderResult(body, { fromLocalVault: false });
       refreshHealth();
     } catch (err) {
       showError(err instanceof Error ? err.message : "無法連線至預測伺服器，請稍後再試。");
     } finally {
       setLoading(false);
     }
+  }
+
+  function triggerBlobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  async function handleShareCard() {
+    if (!lastPayload) return;
+    els.shareCardBtn.disabled = true;
+    try {
+      const colorMode = document.body.dataset.colorMode || "tw";
+      const { blob, filename } = await renderSnapshotCardBlob(lastPayload, colorMode);
+      if (!blob) throw new Error("無法產生快照圖卡");
+
+      const file = new File([blob], filename, { type: "image/png" });
+      const shareText = buildShareText(lastPayload);
+      const shareTitle = `PulseForecast｜${lastPayload.meta.displayCode} 未來 ${lastPayload.horizon} 日雙模型預測`;
+
+      if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) {
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          files: [file],
+        });
+        showToast("已開啟分享選單");
+      } else {
+        triggerBlobDownload(blob, filename);
+        try {
+          await navigator.clipboard.writeText(shareText);
+          showToast("已儲存圖卡並複製摘要文字");
+        } catch (_e) {
+          showToast(`已儲存快照圖卡：${filename}`);
+        }
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      showToast("分享取消或裝置不支援直接分享，請改用「儲存圖卡」");
+    } finally {
+      els.shareCardBtn.disabled = false;
+    }
+  }
+
+  async function handleDownloadCard() {
+    if (!lastPayload) return;
+    els.downloadCardBtn.disabled = true;
+    try {
+      const colorMode = document.body.dataset.colorMode || "tw";
+      const { blob, filename } = await renderSnapshotCardBlob(lastPayload, colorMode);
+      if (!blob) throw new Error("無法產生快照圖卡");
+      triggerBlobDownload(blob, filename);
+      showToast(`已儲存圖卡：${filename}`);
+    } catch (_err) {
+      showToast("產生圖卡失敗，請稍後再試");
+    } finally {
+      els.downloadCardBtn.disabled = false;
+    }
+  }
+
+  // Modern Web Guidance copy-button: Invoker Commands + fallback + live region + VoiceOver repeat fix
+  const copyTimers = new WeakMap();
+  let lastCopyAnnouncement = "";
+
+  function reportCopy(button, ok) {
+    const tip = button.nextElementSibling;
+    const icon = button.querySelector(".copy-icon");
+    clearTimeout(copyTimers.get(button));
+    button.removeAttribute("data-copied");
+    button.removeAttribute("data-failed");
+
+    let message = ok ? "已複製摘要" : "複製失敗";
+    if (message === lastCopyAnnouncement) message += "\u00A0";
+    lastCopyAnnouncement = message;
+
+    if (tip) tip.textContent = "";
+    void button.offsetWidth;
+    button.setAttribute(ok ? "data-copied" : "data-failed", "");
+    if (icon) icon.textContent = ok ? "✓" : "!";
+    requestAnimationFrame(() => {
+      if (tip) tip.textContent = message;
+    });
+
+    copyTimers.set(
+      button,
+      setTimeout(() => {
+        button.removeAttribute("data-copied");
+        button.removeAttribute("data-failed");
+        if (icon) icon.textContent = "📋";
+        if (tip) tip.textContent = "";
+      }, 2000)
+    );
+  }
+
+  async function copyFromTarget(button, target) {
+    const text = target.matches("input, textarea")
+      ? target.value.trim()
+      : target.innerText.trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      reportCopy(button, true);
+    } catch (_err) {
+      reportCopy(button, false);
+    }
+  }
+
+  document.addEventListener(
+    "command",
+    (event) => {
+      if (event.command === "--copy") {
+        copyFromTarget(event.source, event.target);
+      }
+    },
+    true
+  );
+
+  if (!("CommandEvent" in window)) {
+    document.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
+      const button = event.target.closest('button[command="--copy"]');
+      if (!button) return;
+      const target = document.getElementById(button.getAttribute("commandfor"));
+      if (target) copyFromTarget(button, target);
+    });
   }
 
   function openSettings() {
@@ -475,12 +762,7 @@
 
   for (const btn of els.horizonBtns) {
     btn.addEventListener("click", () => {
-      activeHorizon = Number(btn.dataset.horizon) === 10 ? 10 : 5;
-      for (const other of els.horizonBtns) {
-        const isActive = other === btn;
-        other.classList.toggle("active", isActive);
-        other.setAttribute("aria-pressed", String(isActive));
-      }
+      setHorizonUI(btn.dataset.horizon);
       if (lastPayload && els.symbolInput.value.trim()) {
         runForecast(false);
       }
@@ -498,9 +780,74 @@
     const favs = getFavorites();
     if (favs.includes(code)) {
       saveFavorites(favs.filter((x) => x !== code));
+      showToast(`已從快選移除 ${code}`);
     } else {
       saveFavorites([code, ...favs]);
+      showToast(`已將 ${code} 加入快選`);
     }
+  });
+
+  els.archiveSnapshotBtn.addEventListener("click", () => {
+    if (!lastPayload) return;
+    if (!SnapshotVault.get(activeSnapshotId)) {
+      SnapshotVault.save(lastPayload);
+    }
+    const pinned = SnapshotVault.togglePin(activeSnapshotId);
+    updateArchiveButton();
+    renderVault();
+    showToast(pinned ? "已封存至本機快照收納庫" : "已取消封存");
+  });
+
+  els.shareCardBtn.addEventListener("click", handleShareCard);
+  els.downloadCardBtn.addEventListener("click", handleDownloadCard);
+
+  for (const btn of els.vaultFilterBtns) {
+    btn.addEventListener("click", () => {
+      vaultFilter = btn.dataset.vaultFilter === "pinned" ? "pinned" : "all";
+      for (const other of els.vaultFilterBtns) {
+        const active = other === btn;
+        other.classList.toggle("active", active);
+        other.setAttribute("aria-pressed", String(active));
+      }
+      renderVault();
+    });
+  }
+
+  els.exportVaultBtn.addEventListener("click", () => {
+    const list = SnapshotVault.list();
+    if (!list.length) {
+      showToast("目前沒有可匯出的本機快照");
+      return;
+    }
+    const blob = new Blob([SnapshotVault.exportJson()], { type: "application/json" });
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerBlobDownload(blob, `PulseForecast_backup_${stamp}.json`);
+    showToast(`已匯出 ${list.length} 筆快照備份`);
+  });
+
+  els.importVaultBtn.addEventListener("click", () => {
+    els.importVaultFile.value = "";
+    els.importVaultFile.click();
+  });
+
+  els.importVaultFile.addEventListener("change", async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const count = SnapshotVault.importJson(text);
+      renderVault();
+      showToast(`已匯入 ${count} 筆本機快照`);
+    } catch (_err) {
+      showToast("匯入失敗，請確認檔案為 PulseForecast JSON 備份檔");
+    }
+  });
+
+  els.clearVaultBtn.addEventListener("click", () => {
+    SnapshotVault.clearUnpinned();
+    renderVault();
+    updateArchiveButton();
+    showToast("已清除未封存的暫存紀錄（保留已封存快照）");
   });
 
   els.openSettingsBtn.addEventListener("click", openSettings);
@@ -567,8 +914,18 @@
     });
   }
 
-  // Init
+  // Init: restore preferences, vault list, and auto-restore last viewed snapshot
   applyColorMode(localStorage.getItem(STORAGE_KEYS.colorMode) || "tw");
   renderQuickChips();
+  renderVault();
+
+  const lastId = SnapshotVault.getLastId();
+  const lastEntry = lastId ? SnapshotVault.get(lastId) : SnapshotVault.list()[0];
+  if (lastEntry?.data?.meta) {
+    els.symbolInput.value = lastEntry.data.meta.displayCode || "";
+    setHorizonUI(lastEntry.data.horizon || 5);
+    renderResult(lastEntry.data, { fromLocalVault: true, savedAt: lastEntry.savedAt });
+  }
+
   refreshHealth();
 })();
