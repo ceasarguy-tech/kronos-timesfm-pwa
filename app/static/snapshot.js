@@ -214,6 +214,19 @@
         `🔵 TimesFM 3.0：${fmtPrice(timesfm.endClose, cur)}（${fmtSignedPct(timesfm.expectedPct)}，${timesfm.direction}）｜p10–p90 區間 ${fmtPrice(timesfm.bandLowEnd, cur)}～${fmtPrice(timesfm.bandHighEnd, cur)}`
       );
     }
+    if (payload.structure_diagnosis) {
+      const sd = payload.structure_diagnosis;
+      lines.push(`━━━━━━━━━━━━━━`);
+      lines.push(
+        `☰ 易經位階：${sd.iching_stage.name}（${sd.iching_stage.action_hint}）`
+      );
+      lines.push(
+        `📐 江恩 50% ${fmtPrice(sd.gann_levels.p50, cur)}｜1×1 線 ${fmtPrice(sd.gann_levels.gann_1x1_today, cur)}（${sd.gann_levels.gann_1x1_status}）`
+      );
+      lines.push(
+        `${sd.divergence_alert.emoji} ${sd.divergence_alert.title}：${sd.divergence_alert.conclusion}`
+      );
+    }
     if (aiSummary?.headline) {
       lines.push(`━━━━━━━━━━━━━━`);
       lines.push(`✦ ${aiSummary.headline}`);

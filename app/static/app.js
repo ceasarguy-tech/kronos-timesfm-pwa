@@ -95,6 +95,31 @@
     resAiRisks: document.getElementById("resAiRisks"),
     resAiWarning: document.getElementById("resAiWarning"),
     chartHorizonLabel: document.getElementById("chartHorizonLabel"),
+    overlayChips: Array.from(document.querySelectorAll(".overlay-chip")),
+    structureCard: document.getElementById("structureCard"),
+    structModeBadge: document.getElementById("structModeBadge"),
+    structBarsBadge: document.getElementById("structBarsBadge"),
+    structActionHint: document.getElementById("structActionHint"),
+    structStageName: document.getElementById("structStageName"),
+    structStageTrack: document.getElementById("structStageTrack"),
+    structStageReason: document.getElementById("structStageReason"),
+    structAnchorQuality: document.getElementById("structAnchorQuality"),
+    structAnchorLabel: document.getElementById("structAnchorLabel"),
+    structAnchorVal: document.getElementById("structAnchorVal"),
+    structP50Label: document.getElementById("structP50Label"),
+    structP50Val: document.getElementById("structP50Val"),
+    structGann1x1Val: document.getElementById("structGann1x1Val"),
+    structTimeBalText: document.getElementById("structTimeBalText"),
+    structTimeBalBar: document.getElementById("structTimeBalBar"),
+    structPriceBalText: document.getElementById("structPriceBalText"),
+    structPriceBalBar: document.getElementById("structPriceBalBar"),
+    structGannFoot: document.getElementById("structGannFoot"),
+    structAlertBox: document.getElementById("structAlertBox"),
+    structWindowBadge: document.getElementById("structWindowBadge"),
+    structAlertTitle: document.getElementById("structAlertTitle"),
+    structAlertConclusion: document.getElementById("structAlertConclusion"),
+    structAlertDetail: document.getElementById("structAlertDetail"),
+    structDataNote: document.getElementById("structDataNote"),
     dailyTableBody: document.getElementById("dailyTableBody"),
     resDisclaimer: document.getElementById("resDisclaimer"),
     resFooterMeta: document.getElementById("resFooterMeta"),
@@ -488,6 +513,9 @@
     els.chartHorizonLabel.textContent = String(horizon);
     chart.setData(data);
 
+    // I-Ching Six-Line x Gann Structure Diagnosis Card
+    renderStructureDiagnosis(data.structure_diagnosis, cur);
+
     // Daily Table
     els.dailyTableBody.innerHTML = "";
     const kDays = kronos.status === "ok" ? kronos.days || [] : [];
@@ -766,6 +794,128 @@
       if (lastPayload && els.symbolInput.value.trim()) {
         runForecast(false);
       }
+    });
+  }
+
+  function renderStructureDiagnosis(sd, currency) {
+    if (!els.structureCard) return;
+    if (!sd || !sd.iching_stage || !sd.gann_levels) {
+      els.structureCard.classList.add("hidden");
+      return;
+    }
+
+    els.structureCard.classList.remove("hidden");
+    const { anchor, gann_levels: gl, balance_status: bs, iching_stage: st, divergence_alert: al } = sd;
+
+    els.structModeBadge.textContent = anchor.mode_label || "結構診斷";
+    els.structBarsBadge.textContent = `${sd.bars_analyzed} 日計算`;
+
+    // Left: I-Ching Stage
+    els.structStageName.textContent = st.name;
+    els.structActionHint.textContent = st.action_hint;
+    els.structActionHint.className = "action-pill";
+    if (st.stage_id === 6) els.structActionHint.classList.add("is-defend");
+    else if (st.stage_id === 1 || st.stage_id === 2 || st.stage_id === 4) {
+      els.structActionHint.classList.add("is-caution");
+    } else {
+      els.structActionHint.classList.add("is-bull");
+    }
+
+    const stageNodes = els.structStageTrack.querySelectorAll("[data-stage]");
+    for (const node of stageNodes) {
+      const sNum = Number(node.dataset.stage);
+      node.className = "";
+      if (sNum < st.stage_id) node.classList.add("is-passed");
+      if (sNum === st.stage_id) {
+        node.classList.add("is-current");
+        if (sNum === 6) node.classList.add("is-stage-6");
+      }
+    }
+    els.structStageReason.textContent = st.reason;
+
+    // Middle: Gann Balance Ruler
+    els.structAnchorQuality.textContent = anchor.anchor_quality;
+    if (anchor.mode === "bearish_rebound") {
+      els.structAnchorLabel.textContent = "區間高低點";
+      els.structAnchorVal.textContent = `${formatPrice(anchor.peak_price, currency)} → ${formatPrice(anchor.p0, currency)}`;
+      els.structP50Label.textContent = "反彈 50% 壓力";
+    } else {
+      els.structAnchorLabel.textContent = "起錨點 P0";
+      els.structAnchorVal.textContent = `${formatPrice(anchor.p0, currency)} (${anchor.t0_date.slice(5)})`;
+      els.structP50Label.textContent = "江恩 50% 平衡位";
+    }
+    els.structP50Val.textContent = formatPrice(gl.p50, currency);
+    els.structGann1x1Val.textContent = `${formatPrice(gl.gann_1x1_today, currency)} · ${gl.gann_1x1_status}`;
+
+    // Time balance bar
+    if (bs.D_max != null && bs.D_max > 0) {
+      const tPct = Math.min(100, Math.round((bs.d_now / bs.D_max) * 100));
+      els.structTimeBalText.textContent = `${bs.d_now} / ${bs.D_max} 日（${bs.time_overbalance ? "超越平衡" : "平衡內"}）`;
+      els.structTimeBalText.className = `bal-val ${bs.time_overbalance ? "is-overbalance" : ""}`;
+      els.structTimeBalBar.style.width = `${tPct}%`;
+      els.structTimeBalBar.className = `bal-fill ${bs.time_overbalance ? "is-overbalance" : ""}`;
+    } else {
+      els.structTimeBalText.textContent = `距高點 ${bs.d_now} 日（首段推進中）`;
+      els.structTimeBalText.className = "bal-val";
+      els.structTimeBalBar.style.width = `${Math.min(100, bs.d_now * 10)}%`;
+      els.structTimeBalBar.className = "bal-fill";
+    }
+
+    // Price balance bar
+    if (bs.R_max != null && bs.R_max > 0) {
+      const pPct = Math.min(100, Math.round((bs.r_now / bs.R_max) * 100));
+      els.structPriceBalText.textContent = `${bs.r_now.toFixed(1)}% / ${bs.R_max.toFixed(1)}%（${bs.price_overbalance ? "超越平衡" : "平衡內"}）`;
+      els.structPriceBalText.className = `bal-val ${bs.price_overbalance ? "is-overbalance" : ""}`;
+      els.structPriceBalBar.style.width = `${pPct}%`;
+      els.structPriceBalBar.className = `bal-fill ${bs.price_overbalance ? "is-overbalance" : ""}`;
+    } else {
+      els.structPriceBalText.textContent = `距高點回落 ${bs.r_now.toFixed(1)}%`;
+      els.structPriceBalText.className = "bal-val";
+      els.structPriceBalBar.style.width = `${Math.min(100, Math.round(bs.r_now * 5))}%`;
+      els.structPriceBalBar.className = "bal-fill";
+    }
+
+    const footParts = [`距起錨 ${bs.days_from_anchor} 交易日`];
+    if (gl.resistance_tests > 0) {
+      footParts.push(
+        `近 60 日測前高 ${gl.resistance_tests} 次${gl.fourth_test_breakout_hint ? "（第 4 次↑突破率升）" : ""}`
+      );
+    }
+    els.structGannFoot.textContent = footParts.join(" · ");
+
+    // Right: AI x Structure Alert
+    els.structAlertBox.className = `struct-col struct-alert level-${al.level}`;
+    els.structAlertTitle.textContent = `${al.emoji} ${al.title}`;
+    els.structAlertConclusion.textContent = al.conclusion;
+    els.structAlertDetail.textContent = al.detail;
+
+    if (bs.in_time_window && bs.matched_window) {
+      els.structWindowBadge.textContent = `⏳ 第 ${bs.matched_window} 日變盤窗`;
+      els.structWindowBadge.classList.remove("hidden");
+    } else if (bs.upcoming_windows?.length) {
+      const nextW = bs.upcoming_windows[0];
+      els.structWindowBadge.textContent = `⏳ +${nextW.day_offset}日臨 T${nextW.window_day} 窗`;
+      els.structWindowBadge.classList.remove("hidden");
+    } else {
+      els.structWindowBadge.classList.add("hidden");
+    }
+
+    if (sd.data_note) {
+      els.structDataNote.textContent = `註：${sd.data_note}`;
+      els.structDataNote.classList.remove("hidden");
+    } else {
+      els.structDataNote.classList.add("hidden");
+    }
+  }
+
+  for (const chip of els.overlayChips) {
+    chip.addEventListener("click", () => {
+      const key = chip.dataset.overlay;
+      if (!key) return;
+      const nextActive = !chip.classList.contains("active");
+      chip.classList.toggle("active", nextActive);
+      chip.setAttribute("aria-pressed", String(nextActive));
+      chart.setOverlays({ [key]: nextActive });
     });
   }
 

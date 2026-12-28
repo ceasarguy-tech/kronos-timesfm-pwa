@@ -1364,3 +1364,318 @@ dialog::backdrop {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
+
+/* Chart Structure Overlay Toggle Chips */
+.chart-overlay-toggles {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.overlay-chip {
+  border: 1px solid var(--border-strong);
+  background: #0a1224;
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.overlay-chip.active {
+  background: rgba(167, 139, 250, 0.16);
+  border-color: rgba(167, 139, 250, 0.55);
+  color: #e9d5ff;
+}
+
+.chart-legend {
+  margin-bottom: 8px;
+}
+
+.legend-line.gann50 {
+  background: none;
+  border-top: 2px dashed #c084fc;
+  height: 0;
+}
+
+.legend-line.gann1x1 {
+  background: none;
+  border-top: 2px dashed #34d399;
+  height: 0;
+}
+
+/* I-Ching Six-Line x Gann Rhythm Diagnosis Card */
+.structure-card {
+  background: linear-gradient(170deg, rgba(15, 23, 42, 0.96) 0%, rgba(19, 30, 51, 0.96) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: var(--radius);
+  padding: 15px 16px;
+  box-shadow: var(--shadow);
+}
+
+.structure-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.structure-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.structure-icon {
+  color: #c084fc;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.structure-header h3 {
+  margin: 0;
+  font-size: 0.96rem;
+}
+
+.structure-meta-badges {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.structure-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 740px) {
+  .structure-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.struct-col {
+  background: rgba(10, 18, 36, 0.85);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.struct-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.struct-col-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
+.action-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+
+.action-pill.is-defend {
+  background: rgba(244, 63, 94, 0.2);
+  color: #fda4af;
+}
+
+.action-pill.is-caution {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+
+.action-pill.is-bull {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+
+.struct-stage-name {
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.stage-track {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+}
+
+.stage-track span {
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 0;
+  border-radius: 6px;
+  background: rgba(148, 163, 184, 0.1);
+  color: var(--text-dim);
+  border: 1px solid transparent;
+}
+
+.stage-track span.is-passed {
+  background: rgba(56, 189, 248, 0.12);
+  color: #93c5fd;
+}
+
+.stage-track span.is-current {
+  background: rgba(167, 139, 250, 0.26);
+  border-color: rgba(192, 132, 252, 0.75);
+  color: #f5f3ff;
+}
+
+.stage-track span.is-current.is-stage-6 {
+  background: rgba(244, 63, 94, 0.26);
+  border-color: rgba(251, 113, 133, 0.8);
+  color: #ffe4e6;
+}
+
+.struct-desc {
+  margin: 0;
+  font-size: 0.79rem;
+  color: #cbd5e1;
+  line-height: 1.55;
+}
+
+/* Gann Key-Values & Balance Bars */
+.gann-kv-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gann-kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 0.78rem;
+}
+
+.gann-kv dt {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.gann-kv dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: #f1f5f9;
+  text-align: right;
+}
+
+.balance-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 2px;
+}
+
+.bal-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bal-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.bal-val {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.bal-val.is-overbalance {
+  color: #fb7185;
+}
+
+.bal-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+
+.bal-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #34d399);
+  transition: width 0.25s ease;
+}
+
+.bal-fill.is-overbalance {
+  background: linear-gradient(90deg, #f97316, #f43f5e);
+}
+
+.struct-foot {
+  margin: 0;
+  font-size: 0.72rem;
+  color: #93c5fd;
+}
+
+/* AI x Structure Alert Column */
+.struct-alert.level-green {
+  border-color: rgba(16, 185, 129, 0.5);
+  background: linear-gradient(160deg, rgba(6, 78, 59, 0.25), rgba(10, 18, 36, 0.9));
+}
+
+.struct-alert.level-yellow {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: linear-gradient(160deg, rgba(120, 53, 15, 0.24), rgba(10, 18, 36, 0.9));
+}
+
+.struct-alert.level-orange {
+  border-color: rgba(249, 115, 22, 0.55);
+  background: linear-gradient(160deg, rgba(154, 52, 18, 0.28), rgba(10, 18, 36, 0.9));
+}
+
+.struct-alert.level-red {
+  border-color: rgba(244, 63, 94, 0.6);
+  background: linear-gradient(160deg, rgba(136, 19, 55, 0.32), rgba(10, 18, 36, 0.9));
+}
+
+.alert-title {
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.alert-conclusion {
+  margin: 0;
+  font-size: 0.83rem;
+  font-weight: 700;
+  color: #f1f5f9;
+  line-height: 1.5;
+}
+
+.struct-data-note {
+  margin: 10px 0 0;
+  font-size: 0.74rem;
+  color: #fde68a;
+}

@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
 </head>
 <body data-color-mode="tw">
   <div class="app-shell">
@@ -216,6 +216,118 @@
           </article>
         </div>
 
+        <!-- Interactive Chart Card -->
+        <article class="chart-card">
+          <div class="chart-header">
+            <div>
+              <h3>歷史收盤 ＋ 未來 <span id="chartHorizonLabel">5</span> 日雙模型走勢圖</h3>
+              <p class="chart-hint">手指滑動或點擊圖表可檢視每日預測價與區間</p>
+            </div>
+            <div class="chart-overlay-toggles" role="group" aria-label="江恩結構疊圖開關">
+              <button type="button" class="overlay-chip active" data-overlay="p50" aria-pressed="true">江恩 50% 平衡位</button>
+              <button type="button" class="overlay-chip active" data-overlay="gann1x1" aria-pressed="true">ATR 1×1 角度線</button>
+              <button type="button" class="overlay-chip active" data-overlay="anchorWindow" aria-pressed="true">起錨點 &amp; 變盤窗</button>
+            </div>
+          </div>
+          <div class="chart-legend" aria-label="圖表圖例">
+            <span><i class="legend-line hist"></i>歷史收盤</span>
+            <span><i class="legend-line kronos"></i>Kronos</span>
+            <span><i class="legend-line timesfm"></i>TimesFM 3.0</span>
+            <span><i class="legend-line gann50"></i>50% 平衡</span>
+            <span><i class="legend-line gann1x1"></i>1×1 線</span>
+          </div>
+          <div id="chartTooltip" class="chart-tooltip">滑動圖表檢視逐日細節</div>
+          <div class="canvas-wrap">
+            <canvas id="forecastCanvas" aria-label="股票歷史與雙模型未來預測走勢圖"></canvas>
+          </div>
+        </article>
+
+        <!-- I-Ching Six-Line x Gann Rhythm Diagnosis Card (3-column responsive) -->
+        <article id="structureCard" class="structure-card hidden" aria-label="易經六爻與江恩節奏診斷">
+          <div class="structure-header">
+            <div class="structure-title-wrap">
+              <span class="structure-icon" aria-hidden="true">☰</span>
+              <h3>易經六爻 × 江恩節奏診斷</h3>
+            </div>
+            <div class="structure-meta-badges">
+              <span id="structModeBadge" class="meta-chip">多頭 BOS 結構</span>
+              <span id="structBarsBadge" class="meta-chip">250 日計算</span>
+            </div>
+          </div>
+
+          <div class="structure-grid">
+            <!-- Left: I-Ching Stage -->
+            <section class="struct-col struct-iching" aria-label="易經位階">
+              <div class="struct-col-head">
+                <span class="struct-col-label">易經位階</span>
+                <span id="structActionHint" class="action-pill">--</span>
+              </div>
+              <div id="structStageName" class="struct-stage-name">--</div>
+              <div id="structStageTrack" class="stage-track" role="img" aria-label="乾卦六爻進度">
+                <span data-stage="1">初</span>
+                <span data-stage="2">二</span>
+                <span data-stage="3">三</span>
+                <span data-stage="4">四</span>
+                <span data-stage="5">五</span>
+                <span data-stage="6">上</span>
+              </div>
+              <p id="structStageReason" class="struct-desc">--</p>
+            </section>
+
+            <!-- Middle: Gann Balance Ruler -->
+            <section class="struct-col struct-gann" aria-label="江恩平衡尺規">
+              <div class="struct-col-head">
+                <span class="struct-col-label">江恩平衡尺規</span>
+                <span id="structAnchorQuality" class="meta-chip">--</span>
+              </div>
+              <dl class="gann-kv-list">
+                <div class="gann-kv">
+                  <dt id="structAnchorLabel">起錨點 P0</dt>
+                  <dd id="structAnchorVal">--</dd>
+                </div>
+                <div class="gann-kv">
+                  <dt id="structP50Label">50% 平衡位</dt>
+                  <dd id="structP50Val">--</dd>
+                </div>
+                <div class="gann-kv">
+                  <dt>1×1 角度線</dt>
+                  <dd id="structGann1x1Val">--</dd>
+                </div>
+              </dl>
+
+              <div class="balance-bars">
+                <div class="bal-row">
+                  <div class="bal-head">
+                    <span>時間平衡</span>
+                    <span id="structTimeBalText" class="bal-val">--</span>
+                  </div>
+                  <div class="bal-track"><div id="structTimeBalBar" class="bal-fill"></div></div>
+                </div>
+                <div class="bal-row">
+                  <div class="bal-head">
+                    <span>空間平衡</span>
+                    <span id="structPriceBalText" class="bal-val">--</span>
+                  </div>
+                  <div class="bal-track"><div id="structPriceBalBar" class="bal-fill"></div></div>
+                </div>
+              </div>
+              <p id="structGannFoot" class="struct-foot"></p>
+            </section>
+
+            <!-- Right: AI x Structure Cross Alert -->
+            <section id="structAlertBox" class="struct-col struct-alert" aria-label="AI 與結構交叉警示燈">
+              <div class="struct-col-head">
+                <span class="struct-col-label">AI × 結構交叉警示</span>
+                <span id="structWindowBadge" class="meta-chip hidden">變盤窗</span>
+              </div>
+              <div id="structAlertTitle" class="alert-title">--</div>
+              <p id="structAlertConclusion" class="alert-conclusion">--</p>
+              <p id="structAlertDetail" class="struct-desc">--</p>
+            </section>
+          </div>
+          <p id="structDataNote" class="struct-data-note hidden"></p>
+        </article>
+
         <!-- Gemini Plain-Language Summary Card -->
         <article class="ai-card">
           <div class="ai-header">
@@ -239,25 +351,6 @@
             </div>
           </div>
           <p id="resAiWarning" class="ai-warning hidden"></p>
-        </article>
-
-        <!-- Interactive Chart Card -->
-        <article class="chart-card">
-          <div class="chart-header">
-            <div>
-              <h3>歷史收盤 ＋ 未來 <span id="chartHorizonLabel">5</span> 日雙模型走勢圖</h3>
-              <p class="chart-hint">手指滑動或點擊圖表可檢視每日預測價與區間</p>
-            </div>
-            <div class="chart-legend" aria-label="圖表圖例">
-              <span><i class="legend-line hist"></i>歷史收盤</span>
-              <span><i class="legend-line kronos"></i>Kronos</span>
-              <span><i class="legend-line timesfm"></i>TimesFM 3.0</span>
-            </div>
-          </div>
-          <div id="chartTooltip" class="chart-tooltip">滑動圖表檢視逐日細節</div>
-          <div class="canvas-wrap">
-            <canvas id="forecastCanvas" aria-label="股票歷史與雙模型未來預測走勢圖"></canvas>
-          </div>
         </article>
 
         <!-- Responsive Daily Forecast Table -->
@@ -346,8 +439,8 @@
     </form>
   </dialog>
 
-  <script src="/static/chart.js?v=3"></script>
-  <script src="/static/snapshot.js?v=3"></script>
-  <script src="/static/app.js?v=3"></script>
+  <script src="/static/chart.js?v=4"></script>
+  <script src="/static/snapshot.js?v=4"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

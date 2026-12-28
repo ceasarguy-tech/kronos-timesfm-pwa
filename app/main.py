@@ -22,6 +22,7 @@ from app.engine.gemini_summary import build_rule_based_summary, generate_dual_mo
 from app.engine.kronos_runner import KronosRunner
 from app.engine.market_data import StockDataBundle, build_synthetic_bundle, fetch_stock_bundle
 from app.engine.market_rules import TAIPEI_TZ
+from app.engine.structure_engine import diagnose_structure
 from app.engine.timesfm_runner import TimesFMRunner
 from app.schemas import (
     AISummary,
@@ -141,7 +142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         # Never share cache across user-supplied custom keys when force_refresh is set;
         # base numeric forecasts share the same trading-day cache key cleanly.
-        cache_key = f"{bundle.market}:{bundle.symbol}:{bundle.as_of}:h{req.horizon}:{ai_cache_tag}"
+        cache_key = f"{bundle.market}:{bundle.symbol}:{bundle.as_of}:h{req.horizon}:{ai_cache_tag}:v2"
 
         if not req.force_refresh:
             cached_payload = cache.get(cache_key)
@@ -174,12 +175,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         consensus = build_consensus(kronos_res, timesfm_res, bundle.market)
 
+        # Run deterministic I-Ching x Gann structure diagnosis on full single-market history (up to 250 bars)
+        structure_diag = None
+        try:
+            structure_diag = diagnose_structure(
+                bars=bundle.bars,
+                market=bundle.market,
+                horizon=req.horizon,
+                kronos=kronos_res,
+                timesfm=timesfm_res,
+                consensus=consensus,
+            )
+        except Exception:
+            structure_diag = None
+
         if not req.include_ai_summary:
             ai_summary = AISummary(
                 source="disabled",
                 model=None,
                 headline=f"{meta.displayCode} 未來 {req.horizon} 日雙模型推演完成（未啟用 AI 解讀）",
-                plainSummary="您已關閉白話解讀摘要，可直接參考上方雙模型目標價、機率區間與走勢圖。",
+                plainSummary=(
+                    structure_diag.enhanced_summary
+                    if structure_diag is not None
+                    else "您已關閉白話解讀摘要，可直接參考上方雙模型目標價、機率區間與走勢圖。"
+                ),
             )
         elif kronos_res.status != "ok" and timesfm_res.status != "ok":
             ai_summary = build_rule_based_summary(
@@ -189,6 +208,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 timesfm_res,
                 consensus,
                 warning="兩個預測模型皆未成功回傳結果，無法產生 AI 解讀。",
+                structure=structure_diag,
             )
         else:
             ai_summary = await asyncio.to_thread(
@@ -200,6 +220,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 consensus,
                 effective_gemini_key,
                 cfg.gemini_model,
+                structure_diag,
             )
 
         history_bars = [
@@ -224,6 +245,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             kronos=kronos_res,
             timesfm=timesfm_res,
             consensus=consensus,
+            structure_diagnosis=structure_diag,
             aiSummary=ai_summary,
         )
 

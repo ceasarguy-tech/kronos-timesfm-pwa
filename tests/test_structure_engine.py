@@ -1,0 +1,169 @@
+"""Unit tests for the deterministic I-Ching Six-Line x Gann structure diagnosis engine."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+from app.engine.structure_engine import CONFIG, diagnose_structure
+from app.schemas import ConsensusSummary, ModelForecastSummary
+
+
+def _make_bars_from_closes(
+    closes: list[float],
+    volumes: list[float] | None = None,
+    start_date: dt.date = dt.date(2025, 1, 2),
+) -> list[dict[str, float | str]]:
+    bars: list[dict[str, float | str]] = []
+    cur = start_date
+    for i, c in enumerate(closes):
+        while cur.weekday() >= 5:
+            cur += dt.timedelta(days=1)
+        prev = closes[i - 1] if i > 0 else c
+        o = (prev + c) / 2.0
+        h = max(o, c) * 1.008
+        l = min(o, c) * 0.992
+        vol = volumes[i] if volumes is not None else 1_000_000.0
+        bars.append(
+            {
+                "date": cur.isoformat(),
+                "open": round(o, 2),
+                "high": round(h, 2),
+                "low": round(l, 2),
+                "close": round(c, 2),
+                "volume": float(vol),
+            }
+        )
+        cur += dt.timedelta(days=1)
+    return bars
+
+
+def _bullish_ai(base_close: float) -> tuple[ModelForecastSummary, ModelForecastSummary, ConsensusSummary]:
+    k = ModelForecastSummary(
+        status="ok",
+        model="kronos",
+        asOf="2026-12-24",
+        baseClose=base_close,
+        endClose=round(base_close * 1.04, 2),
+        expectedPct=4.0,
+        direction="偏多",
+        bandLowEnd=round(base_close * 0.99, 2),
+        bandHighEnd=round(base_close * 1.07, 2),
+        days=[],
+    )
+    t = ModelForecastSummary(
+        status="ok",
+        model="timesfm",
+        asOf="2026-12-24",
+        baseClose=base_close,
+        endClose=round(base_close * 1.03, 2),
+        expectedPct=3.0,
+        direction="偏多",
+        bandLowEnd=round(base_close * 0.985, 2),
+        bandHighEnd=round(base_close * 1.06, 2),
+        days=[],
+    )
+    c = ConsensusSummary(
+        agreement="雙多共振",
+        consensusDirection="偏多",
+        avgEndClose=round(base_close * 1.035, 2),
+        avgExpectedPct=3.5,
+        modelSpreadPct=1.0,
+        overlapBandLow=round(base_close * 0.99, 2),
+        overlapBandHigh=round(base_close * 1.06, 2),
+        combinedRangeLow=round(base_close * 0.985, 2),
+        combinedRangeHigh=round(base_close * 1.07, 2),
+        confidenceLabel="高共識",
+    )
+    return k, t, c
+
+
+def test_case_a_healthy_bullish_pullback_within_balance():
+    """(a) Standard bullish uptrend with healthy pullback inside time & price balance -> Stage 3 & Green alert."""
+    closes: list[float] = []
+    # 1. Base & initial swing high around 106, then pullback to 96
+    closes += [100.0 + i * 0.15 for i in range(25)]
+    closes += [104.5, 105.5, 106.0, 104.5, 102.0, 99.5, 97.5, 96.0, 97.0, 98.5]
+    # 2. Bullish BOS breakout above 106 -> steady rally to 116
+    closes += [101.0, 104.0, 107.0, 109.0, 111.0, 112.5, 114.0, 115.0, 116.0]
+    # 3. Completed healthy pullback #1: 5 trading days, ~4.3% drop (116 -> 111), then new high to 124
+    closes += [114.5, 113.0, 111.5, 111.0, 113.0, 116.5, 118.0, 119.5, 121.0, 122.5, 124.0]
+    # 4. Ongoing healthy pullback #2: only 2 days, ~2.0% drop (124 -> 121.5)
+    closes += [122.8, 121.5]
+
+    bars = _make_bars_from_closes(closes)
+    k, t, c = _bullish_ai(bars[-1]["close"])
+    diag = diagnose_structure(bars, market="TW", horizon=5, kronos=k, timesfm=t, consensus=c)
+
+    assert diag.anchor.mode == "bullish_bos"
+    assert diag.balance_status.time_overbalance is False
+    assert diag.balance_status.price_overbalance is False
+    assert diag.balance_status.D_max is not None and diag.balance_status.d_now <= diag.balance_status.D_max
+    assert diag.iching_stage.stage_id in (3, 5)
+    assert diag.divergence_alert.level == "green"
+    assert len(diag.gann_levels.gann_1x1_series) >= 5
+
+
+def test_case_b_time_overbalance_triggers_stage_6_red_alert():
+    """(b) Ongoing pullback duration exceeds prior max pullback D_max -> time_overbalance=True, Stage 6, Red alert."""
+    closes: list[float] = []
+    # Initial swing high at 105, pullback to 95
+    closes += [100.0] * 15
+    closes += [102.0, 104.0, 106.0, 104.0, 101.0, 97.0, 95.0, 97.0]
+    # Strong BOS rally to 130
+    closes += [102.0, 108.0, 114.0, 120.0, 125.0, 130.0]
+    # Short completed pullback #1: 3 days (130 -> 126 -> 133 -> 145)
+    closes += [127.0, 126.0, 132.0, 137.0, 141.0, 145.0]
+    # Long ongoing pullback #2: 9 trading days without new high (> D_max=3)
+    closes += [143.0, 142.0, 141.5, 141.0, 140.5, 141.0, 140.0, 139.5, 139.0]
+
+    bars = _make_bars_from_closes(closes)
+    k, t, c = _bullish_ai(bars[-1]["close"])
+    diag = diagnose_structure(bars, market="US", horizon=5, kronos=k, timesfm=t, consensus=c)
+
+    assert diag.anchor.mode == "bullish_bos"
+    assert diag.balance_status.D_max is not None
+    assert diag.balance_status.d_now > diag.balance_status.D_max
+    assert diag.balance_status.time_overbalance is True
+    assert diag.iching_stage.stage_id == 6
+    assert "上爻" in diag.iching_stage.name
+    assert diag.divergence_alert.level == "red"
+
+
+def test_case_c_bearish_rebound_without_bullish_bos():
+    """(c) Prolonged downtrend + rebound approaching 50% resistance without bullish BOS -> bearish_rebound & Stage 1."""
+    closes: list[float] = []
+    # Peak at 200, steady downtrend to 100
+    closes += [190.0, 195.0, 200.0, 196.0, 190.0]
+    closes += [200.0 - i * 2.5 for i in range(1, 41)]  # down to 100.0
+    # Rebound from 100 toward 50% balance (~146), still well below peak and no bullish BOS
+    closes += [102.0, 105.0, 109.0, 114.0, 120.0, 126.0, 132.0, 138.0, 144.0, 147.0]
+
+    bars = _make_bars_from_closes(closes)
+    k, t, c = _bullish_ai(bars[-1]["close"])
+    diag = diagnose_structure(bars, market="TW", horizon=5, kronos=k, timesfm=t, consensus=c)
+
+    assert diag.anchor.mode == "bearish_rebound"
+    assert diag.anchor.peak_price is not None and diag.anchor.peak_price >= 195.0
+    assert diag.gann_levels.p50 > diag.anchor.p0
+    assert diag.gann_levels.p50 < diag.anchor.peak_price
+    assert diag.iching_stage.stage_id == 1
+    assert "初爻" in diag.iching_stage.name
+    assert diag.divergence_alert.level == "yellow"
+
+
+def test_case_d_short_history_ipo_guardrail():
+    """(d) Newly listed stock with < 250 bars (e.g., 45 bars) degrades gracefully without crashing."""
+    closes = [50.0 + i * 0.4 + (1.5 if i % 6 == 0 else -0.5) for i in range(45)]
+    bars = _make_bars_from_closes(closes)
+
+    diag = diagnose_structure(bars, market="TW", horizon=10)
+
+    assert diag.bars_analyzed == 45
+    assert diag.data_sufficiency == "partial"
+    assert diag.data_note is not None and "45" in diag.data_note
+    assert 1 <= diag.iching_stage.stage_id <= 6
+    assert diag.gann_levels.p50 > 0
+    assert CONFIG["ATR_PERIOD"] == 14
+    assert CONFIG["ZIGZAG_ATR_MULT"] == 2.5
+    assert CONFIG["GANN_SLOPE_ALPHA"] == 0.35
+    assert CONFIG["GANN_TIME_WINDOWS"] == [7, 13, 21, 30, 45, 60, 90]

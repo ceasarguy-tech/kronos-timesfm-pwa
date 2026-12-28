@@ -119,6 +119,91 @@ class MarketMeta(BaseModel):
     covariateIndices: list[str] = Field(default_factory=list)
 
 
+class StructureAnchor(BaseModel):
+    mode: Literal["bullish_bos", "bearish_rebound"]
+    mode_label: str
+    p0: float
+    t0_date: str
+    atr0: float
+    bos_date: str | None = None
+    bos_price: float | None = None
+    anchor_quality: Literal["高權重起錨", "一般起錨", "空方反彈觀察"]
+    spring_detected: bool = False
+    volume_confirmed: bool = False
+    peak_price: float | None = None
+    peak_date: str | None = None
+
+
+class StructureGannPoint(BaseModel):
+    date: str
+    value: float
+
+
+class StructureGannLevels(BaseModel):
+    gann_1x1_today: float
+    gann_1x1_status: Literal["線上強勢", "貼線測試", "跌破轉弱", "突破下降線", "線下弱勢"]
+    gann_1x1_slope: float
+    gann_1x1_series: list[StructureGannPoint] = Field(default_factory=list)
+    p50: float
+    p625: float
+    p75: float
+    wave_high: float
+    wave_high_date: str
+    anchor_point: dict[str, str | float]
+    resistance_price: float
+    resistance_tests: int = 0
+    fourth_test_breakout_hint: bool = False
+
+
+class StructureUpcomingWindow(BaseModel):
+    date: str
+    day_offset: int
+    window_day: int
+
+
+class StructureBalanceStatus(BaseModel):
+    d_now: int
+    D_max: int | None = None
+    r_now: float
+    R_max: float | None = None
+    first_leg: bool = False
+    time_overbalance: bool = False
+    price_overbalance: bool = False
+    days_from_anchor: int
+    in_time_window: bool = False
+    matched_window: int | None = None
+    upcoming_windows: list[StructureUpcomingWindow] = Field(default_factory=list)
+
+
+class StructureIChingStage(BaseModel):
+    stage_id: Literal[1, 2, 3, 4, 5, 6]
+    name: str
+    action_hint: str
+    reason: str
+
+
+class StructureDivergenceAlert(BaseModel):
+    level: Literal["green", "yellow", "orange", "red"]
+    emoji: str
+    title: str
+    conclusion: str
+    detail: str
+
+
+class StructureDiagnosis(BaseModel):
+    bars_analyzed: int
+    data_sufficiency: Literal["full", "partial"] = "full"
+    data_note: str | None = None
+    atr14: float
+    vol_ma20: float
+    anchor: StructureAnchor
+    gann_levels: StructureGannLevels
+    balance_status: StructureBalanceStatus
+    iching_stage: StructureIChingStage
+    divergence_alert: StructureDivergenceAlert
+    enhanced_summary: str
+
+
 class ForecastResponse(BaseModel):
     meta: MarketMeta
     horizon: Literal[5, 10]
@@ -129,8 +214,9 @@ class ForecastResponse(BaseModel):
     kronos: ModelForecastSummary
     timesfm: ModelForecastSummary
     consensus: ConsensusSummary
+    structure_diagnosis: StructureDiagnosis | None = None
     aiSummary: AISummary
-    disclaimer: str = "本系統為開源時間序列模型（Kronos / TimesFM 3.0）之統計推演與 AI 輔助整理，僅供個人研究參考，不構成任何投資建議。"
+    disclaimer: str = "本系統為開源時間序列模型（Kronos / TimesFM 3.0）與確定性江恩／易經結構指標之統計推演與 AI 輔助整理，僅供個人研究參考，不構成任何投資建議。"
 
 
 class HealthResponse(BaseModel):

@@ -226,10 +226,10 @@ def build_synthetic_bundle(raw_symbol: str) -> StockDataBundle:
     base_price = 1020.0 if market == "TW" else 138.5
     seed_val = sum(ord(ch) for ch in display_code)
     bars: list[dict[str, Any]] = []
-    cur_date = dt.date(2026, 3, 2)
+    cur_date = dt.date(2025, 12, 1)
     price = base_price * (0.9 + (seed_val % 20) * 0.01)
 
-    while len(bars) < 220:
+    while len(bars) < 260:
         if cur_date.weekday() < 5:
             drift = 0.0008 + math.sin((len(bars) + seed_val) * 0.14) * 0.011
             open_p = price * (1.0 + math.cos(len(bars) * 0.3) * 0.004)

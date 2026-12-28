@@ -13,7 +13,13 @@
       this.data = null;
       this.hoverIndex = null;
       this.points = [];
+      this.overlays = { p50: true, gann1x1: true, anchorWindow: true };
       this._bindEvents();
+    }
+
+    setOverlays(next) {
+      this.overlays = { ...this.overlays, ...next };
+      this.render();
     }
 
     _bindEvents() {
@@ -268,6 +274,115 @@
 
       drawForecastLine("tClose", "#38bdf8", false);
       drawForecastLine("kClose", "#f59e0b", true);
+
+      // Structure overlays (Gann 50%, ATR 1x1 line, Anchor P0 & Upcoming Time Windows)
+      const sd = this.data.structure_diagnosis;
+      if (sd && sd.gann_levels) {
+        const gl = sd.gann_levels;
+        const dateToPoint = new Map();
+        for (const p of this.points) {
+          dateToPoint.set(String(p.date), p);
+        }
+
+        // 1. Upcoming Gann Time Windows (faint vertical markers in forecast zone)
+        if (this.overlays.anchorWindow && sd.balance_status?.upcoming_windows?.length) {
+          ctx.save();
+          ctx.setLineDash([2, 4]);
+          ctx.strokeStyle = "rgba(192, 132, 252, 0.48)";
+          ctx.fillStyle = "#d8b4fe";
+          ctx.font = "600 9.5px JetBrains Mono, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          for (const win of sd.balance_status.upcoming_windows) {
+            const pt = dateToPoint.get(String(win.date));
+            if (!pt) continue;
+            ctx.beginPath();
+            ctx.moveTo(pt.x, pad.top);
+            ctx.lineTo(pt.x, pad.top + plotH);
+            ctx.stroke();
+            ctx.fillText(`T${win.window_day}`, pt.x, pad.top + 2);
+          }
+          ctx.restore();
+        }
+
+        // 2. Gann 50% Balance Level (horizontal dashed line + right tag)
+        if (this.overlays.p50 && gl.p50 != null && Number.isFinite(Number(gl.p50))) {
+          const p50Val = Number(gl.p50);
+          if (p50Val >= minV && p50Val <= maxV) {
+            const y50 = yFor(p50Val);
+            ctx.save();
+            ctx.setLineDash([6, 4]);
+            ctx.strokeStyle = "rgba(192, 132, 252, 0.85)";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(pad.left, y50);
+            ctx.lineTo(pad.left + plotW, y50);
+            ctx.stroke();
+
+            const tag = `50% ${p50Val.toFixed(p50Val >= 100 ? 1 : 2)}`;
+            ctx.font = "700 9.5px JetBrains Mono, monospace";
+            const tw = ctx.measureText(tag).width + 8;
+            const bx = pad.left + plotW + 2;
+            ctx.fillStyle = "rgba(88, 28, 135, 0.9)";
+            ctx.fillRect(bx, y50 - 8, Math.min(tw, pad.right - 4), 16);
+            ctx.fillStyle = "#f3e8ff";
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillText(tag, bx + 4, y50);
+            ctx.restore();
+          }
+        }
+
+        // 3. ATR 1x1 Gann Angle Line (sloped dashed line extending into forecast zone)
+        if (this.overlays.gann1x1 && Array.isArray(gl.gann_1x1_series) && gl.gann_1x1_series.length) {
+          const mapped = [];
+          for (const gp of gl.gann_1x1_series) {
+            const pt = dateToPoint.get(String(gp.date));
+            if (pt && Number.isFinite(Number(gp.value))) {
+              mapped.push({ x: pt.x, y: yFor(Number(gp.value)), val: Number(gp.value) });
+            }
+          }
+          if (mapped.length >= 2) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(pad.left, pad.top, plotW, plotH);
+            ctx.clip();
+            ctx.setLineDash([5, 4]);
+            ctx.strokeStyle = "rgba(52, 211, 153, 0.82)";
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            mapped.forEach((m, i) => {
+              if (i === 0) ctx.moveTo(m.x, m.y);
+              else ctx.lineTo(m.x, m.y);
+            });
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // 4. Anchor Point P0 marker on history line (if inside visible window)
+        if (this.overlays.anchorWindow && gl.anchor_point?.date) {
+          const ap = dateToPoint.get(String(gl.anchor_point.date));
+          const apPrice = Number(gl.anchor_point.price);
+          if (ap && Number.isFinite(apPrice) && apPrice >= minV && apPrice <= maxV) {
+            const ay = yFor(apPrice);
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(ap.x, ay, 5, 0, Math.PI * 2);
+            ctx.fillStyle = "#34d399";
+            ctx.fill();
+            ctx.strokeStyle = "#070c18";
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+            ctx.fillStyle = "#a7f3d0";
+            ctx.font = "700 10px JetBrains Mono, monospace";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "top";
+            ctx.fillText("P0", ap.x, Math.min(pad.top + plotH - 12, ay + 7));
+            ctx.restore();
+          }
+        }
+      }
 
       // X-axis date labels (start, split, end) with collision avoidance for narrow mobile screens
       ctx.fillStyle = "#64748b";
