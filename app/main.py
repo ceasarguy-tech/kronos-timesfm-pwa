@@ -142,7 +142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         # Never share cache across user-supplied custom keys when force_refresh is set;
         # base numeric forecasts share the same trading-day cache key cleanly.
-        cache_key = f"{bundle.market}:{bundle.symbol}:{bundle.as_of}:h{req.horizon}:{ai_cache_tag}:v3"
+        cache_key = f"{bundle.market}:{bundle.symbol}:{bundle.as_of}:h{req.horizon}:{ai_cache_tag}:v4"
 
         if not req.force_refresh:
             cached_payload = cache.get(cache_key)

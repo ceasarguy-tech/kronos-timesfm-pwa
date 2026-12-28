@@ -334,12 +334,16 @@
         }
 
         // 3. ATR 1x1 Gann Angle Line (sloped dashed line extending into forecast zone)
+        // Guard: Y-axis is anchored strictly to history + AI forecast bands; only render 1x1 points within ±35% of visible range.
         if (this.overlays.gann1x1 && Array.isArray(gl.gann_1x1_series) && gl.gann_1x1_series.length) {
+          const saneMin = Math.min(minV, anchorClose) * 0.65;
+          const saneMax = Math.max(maxV, anchorClose) * 1.35;
           const mapped = [];
           for (const gp of gl.gann_1x1_series) {
             const pt = dateToPoint.get(String(gp.date));
-            if (pt && Number.isFinite(Number(gp.value))) {
-              mapped.push({ x: pt.x, y: yFor(Number(gp.value)), val: Number(gp.value) });
+            const val = Number(gp.value);
+            if (pt && Number.isFinite(val) && val >= saneMin && val <= saneMax) {
+              mapped.push({ x: pt.x, y: yFor(val), val });
             }
           }
           if (mapped.length >= 2) {

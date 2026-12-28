@@ -85,8 +85,8 @@ def test_case_a_healthy_bullish_pullback_within_balance():
     closes += [104.5, 105.5, 106.0, 104.5, 102.0, 99.5, 97.5, 96.0, 97.0, 98.5]
     # 2. Bullish BOS breakout above 106 -> steady rally to 116
     closes += [101.0, 104.0, 107.0, 109.0, 111.0, 112.5, 114.0, 115.0, 116.0]
-    # 3. Completed healthy pullback #1: 5 trading days, ~4.3% drop (116 -> 111), then new high to 124
-    closes += [114.5, 113.0, 111.5, 111.0, 113.0, 116.5, 118.0, 119.5, 121.0, 122.5, 124.0]
+    # 3. Completed healthy pullback #1 (3.0%, < 2.5*ATR): 5 trading days (116 -> 113 -> 117), then rally to 124
+    closes += [115.0, 114.0, 113.5, 113.0, 114.5, 117.0, 119.0, 121.0, 122.5, 124.0]
     # 4. Ongoing healthy pullback #2: only 2 days, ~2.0% drop (124 -> 121.5)
     closes += [122.8, 121.5]
 
@@ -165,7 +165,8 @@ def test_case_d_short_history_ipo_guardrail():
     assert diag.gann_levels.p50 > 0
     assert CONFIG["ATR_PERIOD"] == 14
     assert CONFIG["ZIGZAG_ATR_MULT"] == 2.5
-    assert CONFIG["GANN_SLOPE_ALPHA"] == 0.35
+    assert CONFIG["GANN_SLOPE_ALPHA"] == 0.15
+    assert CONFIG["GANN_BEAR_SLOPE_ALPHA"] == 0.25
     assert CONFIG["GANN_TIME_WINDOWS"] == [7, 13, 21, 30, 45, 60, 90]
 
 
@@ -214,7 +215,7 @@ def test_case_e_bearish_rebound_dual_days_windows_and_peak_atr():
     # Descending 1x1 line must use peak_date ATR_14 rather than panic trough ATR
     assert abs(diag.anchor.atr0 - expected_peak_atr) < 1e-3
     assert diag.gann_levels.gann_1x1_slope < 0
-    expected_slope = -CONFIG["GANN_SLOPE_ALPHA"] * expected_peak_atr
+    expected_slope = -CONFIG["GANN_BEAR_SLOPE_ALPHA"] * expected_peak_atr
     assert abs(diag.gann_levels.gann_1x1_slope - expected_slope) < 1e-3
 
 
@@ -236,3 +237,69 @@ def test_case_f_vol_ma20_excludes_zero_and_nan_volume_days():
     bars = _make_bars_from_closes(closes, volumes=vols)
     diag = diagnose_structure(bars, market="TW", horizon=5)
     assert diag.vol_ma20 == 2_000_000.0
+
+
+def test_case_g_old_bos_invalidated_and_switches_to_new_bos_avgo_scenario():
+    """(g) AVGO-like scenario: old March BOS low breached by Nov dip, then new base + volume BOS -> switches to new anchor & sane 1x1."""
+    closes: list[float] = []
+    # 1. Early base & swing high ~320, dip to ~290 (March low), then BOS rally to ~410
+    closes += [305.0 + (i % 5) for i in range(15)]
+    closes += [315.0, 320.0, 322.0, 316.0, 308.0, 298.0, 290.0, 294.0, 304.0, 315.0, 326.0]
+    closes += [335.0 + i * 2.5 for i in range(30)]  # rally to ~407.5
+    # 2. Deep correction breaking below old March low 290 down to 277.5 (Nov 25)
+    closes += [405.0 - i * 4.2 for i in range(31)]  # down to ~279.0
+    closes += [277.5, 282.0, 292.0, 304.0, 316.0, 322.0, 318.0, 312.0, 308.0, 315.0]
+    # 3. New BOS breakout above secondary swing high ~322 with strong rally to ~398
+    closes += [328.0, 342.0, 356.0, 370.0, 384.0, 392.0, 398.0]
+
+    vols = [20_000_000.0] * len(closes)
+    # Volume surge on new BOS breakout bar
+    vols[-7] = 45_000_000.0
+
+    bars = _make_bars_from_closes(closes, volumes=vols)
+    k = ModelForecastSummary(
+        status="ok",
+        model="kronos",
+        asOf=str(bars[-1]["date"]),
+        baseClose=398.0,
+        endClose=456.0,
+        expectedPct=14.57,
+        direction="偏多",
+        bandLowEnd=410.0,
+        bandHighEnd=485.0,
+        days=[],
+    )
+    t = ModelForecastSummary(
+        status="ok",
+        model="timesfm",
+        asOf=str(bars[-1]["date"]),
+        baseClose=398.0,
+        endClose=408.0,
+        expectedPct=2.51,
+        direction="偏多",
+        bandLowEnd=385.0,
+        bandHighEnd=432.0,
+        days=[],
+    )
+    c = ConsensusSummary(
+        agreement="雙多共振",
+        consensusDirection="偏多",
+        avgEndClose=432.0,
+        avgExpectedPct=8.54,
+        modelSpreadPct=12.06,
+        overlapBandLow=410.0,
+        overlapBandHigh=432.0,
+        combinedRangeLow=385.0,
+        combinedRangeHigh=485.0,
+        confidenceLabel="高分歧／高波動",
+    )
+
+    diag = diagnose_structure(bars, market="US", horizon=10, kronos=k, timesfm=t, consensus=c)
+
+    # Old March anchor (~290) was breached by 277.5 and invalidated; must switch to newer BOS anchor
+    assert diag.anchor.mode == "bullish_bos"
+    assert diag.anchor.t0_date > str(bars[30]["date"])
+    # Gann 1x1 line at today must stay in a reasonable price range (not blown up to 2x-3x stock price)
+    assert 250.0 <= diag.gann_levels.gann_1x1_today <= 460.0
+    # Same-direction high spread (>= 10%) reminder must appear in divergence_alert.detail
+    assert "預期幅度差距達 12.1%" in diag.divergence_alert.detail

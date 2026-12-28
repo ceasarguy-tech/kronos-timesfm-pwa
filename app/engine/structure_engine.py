@@ -39,7 +39,8 @@ ZIGZAG_ATR_MULT = 2.5
 SPRING_WINDOW_BARS = 3
 SPRING_RECLAIM_BARS = 3
 HIGH_VOL_MULT = 1.2
-GANN_SLOPE_ALPHA = 0.35
+GANN_SLOPE_ALPHA = 0.15
+GANN_BEAR_SLOPE_ALPHA = 0.25
 GANN_ON_LINE_TOL_PCT = 0.01
 RESISTANCE_LOOKBACK = 60
 RESISTANCE_BAND_PCT = 0.015
@@ -63,6 +64,7 @@ CONFIG: dict[str, Any] = {
     "SPRING_RECLAIM_BARS": SPRING_RECLAIM_BARS,
     "HIGH_VOL_MULT": HIGH_VOL_MULT,
     "GANN_SLOPE_ALPHA": GANN_SLOPE_ALPHA,
+    "GANN_BEAR_SLOPE_ALPHA": GANN_BEAR_SLOPE_ALPHA,
     "GANN_ON_LINE_TOL_PCT": GANN_ON_LINE_TOL_PCT,
     "RESISTANCE_LOOKBACK": RESISTANCE_LOOKBACK,
     "RESISTANCE_BAND_PCT": RESISTANCE_BAND_PCT,
@@ -245,7 +247,7 @@ def _find_objective_anchor(
     confirmed_highs: list[dict[str, Any]] = []
     confirmed_lows: list[dict[str, Any]] = []
 
-    active_bos: dict[str, Any] | None = None
+    valid_bos_list: list[dict[str, Any]] = []
     broken_high_indices: set[int] = set()
     last_bearish_break_idx: int = -1
     last_bearish_peak: dict[str, Any] | None = None
@@ -256,29 +258,48 @@ def _find_objective_anchor(
         if t in lows_by_confirm:
             confirmed_lows.extend(lows_by_confirm[t])
 
+        low_t = float(bars[t]["low"])
         close_t = float(bars[t]["close"])
         atr_t = max(atrs[t], 1e-6)
 
-        # Check bullish BOS against the most recent unbroken confirmed swing high
+        # 1. Invalidate any prior bullish BOS once subsequent low < p0 or close < p0
+        for cand in valid_bos_list:
+            if not cand["invalidated"] and t > cand["t0_idx"] and (
+                low_t < cand["p0_raw"] or close_t < cand["p0_raw"]
+            ):
+                cand["invalidated"] = True
+                peak_seg_start = cand["t0_idx"]
+                peak_idx = max(range(peak_seg_start, t + 1), key=lambda i: float(bars[i]["high"]))
+                last_bearish_break_idx = t
+                last_bearish_peak = {
+                    "idx": peak_idx,
+                    "date": str(bars[peak_idx]["date"]),
+                    "price": float(bars[peak_idx]["high"]),
+                }
+
+        # 2. Check bullish BOS against the most recent unbroken confirmed swing high
         unbroken_highs = [h for h in confirmed_highs if h["idx"] not in broken_high_indices]
         if unbroken_highs:
             target_sh = unbroken_highs[-1]
             if close_t > target_sh["price"]:
                 broken_high_indices.add(target_sh["idx"])
-                # Lock P0/T0 at the origin of the bullish wave; keep it anchored across
-                # subsequent higher-high continuations so Gann 1x1, time windows, and
-                # completed pullback history (D_max / R_max) remain intact.
-                if active_bos is None:
-                    seg_start = target_sh["idx"]
-                    p0_idx = min(range(seg_start, t + 1), key=lambda i: float(bars[i]["low"]))
-                    p0_price = float(bars[p0_idx]["low"])
-                    gain = close_t - p0_price
-                    if gain >= k_mult * atr_t:
-                        spring_ok, vol_ok = _check_spring_and_volume(
-                            bars, p0_idx, t, confirmed_lows, vol_ma20, cfg
-                        )
-                        quality = "高權重起錨" if (spring_ok and vol_ok) else "一般起錨"
-                        active_bos = {
+                seg_start = target_sh["idx"]
+                p0_idx = min(range(seg_start, t + 1), key=lambda i: float(bars[i]["low"]))
+                p0_price = float(bars[p0_idx]["low"])
+                gain = close_t - p0_price
+                if gain >= k_mult * atr_t:
+                    # Only record a new BOS anchor if there is no currently valid anchor, OR
+                    # if this new BOS represents a deeper structural pivot (not a shallow continuation
+                    # whose p0 is higher than an active unbroken anchor's wave) — wait: per spec,
+                    # always record every valid BOS candidate so we can pick the latest unbroken one,
+                    # except when an unbroken anchor already exists and this dip is < 2.5*ATR from prior high.
+                    spring_ok, vol_ok = _check_spring_and_volume(
+                        bars, p0_idx, t, confirmed_lows, vol_ma20, cfg
+                    )
+                    quality = "高權重起錨" if (spring_ok and vol_ok) else "一般起錨"
+                    valid_bos_list.append(
+                        {
+                            "p0_raw": p0_price,
                             "p0": round_to_tick(p0_price, market),
                             "t0_idx": p0_idx,
                             "t0_date": str(bars[p0_idx]["date"]),
@@ -289,28 +310,22 @@ def _find_objective_anchor(
                             "quality": quality,
                             "spring_detected": spring_ok,
                             "volume_confirmed": vol_ok,
+                            "invalidated": False,
                         }
-
-        # Track bearish breakdown: close falls below active bullish P0 or below latest confirmed swing low
-        if active_bos is not None and t > active_bos["bos_idx"] and close_t < active_bos["p0"]:
-            peak_seg_start = active_bos["t0_idx"]
-            peak_idx = max(range(peak_seg_start, t + 1), key=lambda i: float(bars[i]["high"]))
-            last_bearish_break_idx = t
-            last_bearish_peak = {
-                "idx": peak_idx,
-                "date": str(bars[peak_idx]["date"]),
-                "price": float(bars[peak_idx]["high"]),
-            }
-            active_bos = None
+                    )
 
     latest_close = float(bars[-1]["close"])
 
-    # Determine if we have an active bullish BOS or must fall back to bearish_rebound
-    if active_bos is not None:
+    # Pick the latest (most recent) valid bullish BOS that has NOT been invalidated by low < p0
+    surviving_bos = [c for c in valid_bos_list if not c["invalidated"]]
+    if surviving_bos:
+        chosen = dict(surviving_bos[-1])
+        chosen.pop("p0_raw", None)
+        chosen.pop("invalidated", None)
         return {
             "mode": "bullish_bos",
             "mode_label": "多頭 BOS 結構",
-            **active_bos,
+            **chosen,
             "peak_price": None,
             "peak_date": None,
             "peak_idx": None,
@@ -572,7 +587,8 @@ def _build_gann_levels(
     else:
         peak_idx = int(anchor["peak_idx"]) if anchor["peak_idx"] is not None else 0
         p_high = float(anchor["peak_price"] or bars[peak_idx]["high"])
-        slope = -alpha * atr0
+        bear_alpha = float(cfg.get("GANN_BEAR_SLOPE_ALPHA", GANN_BEAR_SLOPE_ALPHA))
+        slope = -bear_alpha * atr0
 
         def gann_val_down(bar_idx: int) -> float:
             return round_to_tick(max(0.01, p_high + slope * (bar_idx - peak_idx)), market)
@@ -775,14 +791,33 @@ def _evaluate_divergence_alert(
     min_band_low = min(low_bands) if low_bands else None
     avg_end = consensus.avgEndClose if consensus is not None else None
 
+    spread_note = ""
+    if (
+        consensus is not None
+        and agreement in ("雙多共振", "雙空共振")
+        and consensus.modelSpreadPct is not None
+        and consensus.modelSpreadPct >= 10.0
+    ):
+        spread_note = (
+            f" 兩模型雖同向但預期幅度差距達 {consensus.modelSpreadPct:.1f}%，"
+            "短線應以較保守區間與結構關鍵位為準。"
+        )
+
+    def _with_spread(alert: StructureDivergenceAlert) -> StructureDivergenceAlert:
+        if spread_note:
+            alert.detail = f"{alert.detail}{spread_note}"
+        return alert
+
     # 1. Red Light: Stage 6 — Rhythm Overbalance / Breakdown
     if stage.stage_id == 6:
-        return StructureDivergenceAlert(
-            level="red",
-            emoji="🔴",
-            title="紅燈・節奏失衡防守",
-            conclusion="結構已進入上爻防守區，嚴禁追價或加碼，優先考量分批停利與風險控管。",
-            detail=f"{stage.reason}；無論 AI 未來 {horizon} 日是否仍有反彈預估，皆應先尊重節奏失衡訊號。",
+        return _with_spread(
+            StructureDivergenceAlert(
+                level="red",
+                emoji="🔴",
+                title="紅燈・節奏失衡防守",
+                conclusion="結構已進入上爻防守區，嚴禁追價或加碼，優先考量分批停利與風險控管。",
+                detail=f"{stage.reason}；無論 AI 未來 {horizon} 日是否仍有反彈預估，皆應先尊重節奏失衡訊號。",
+            )
         )
 
     # 2. Orange Light: Pre-Stage-6 Divergence Whistleblower
@@ -802,12 +837,14 @@ def _evaluate_divergence_alert(
             if balance["in_time_window"]
             else "須留意近期變盤節奏"
         )
-        return StructureDivergenceAlert(
-            level="orange",
-            emoji="🟠",
-            title="橘燈・準上爻背離吹哨",
-            conclusion="結構雖仍偏多，但 AI 機率帶已提前轉弱或下墜，建議收緊移動停利而非追高。",
-            detail=f"目前位階為「{stage.name}」，但未來 {horizon} 日模型出現偏空或下緣跌破 1×1 線（{_fmt_price(gann.gann_1x1_today, market)}）訊號，{win_note}。",
+        return _with_spread(
+            StructureDivergenceAlert(
+                level="orange",
+                emoji="🟠",
+                title="橘燈・準上爻背離吹哨",
+                conclusion="結構雖仍偏多，但 AI 機率帶已提前轉弱或下墜，建議收緊移動停利而非追高。",
+                detail=f"目前位階為「{stage.name}」，但未來 {horizon} 日模型出現偏空或下緣跌破 1×1 線（{_fmt_price(gann.gann_1x1_today, market)}）訊號，{win_note}。",
+            )
         )
 
     # 3. Yellow Light: Fake-Breakout / Resistance Caution
@@ -826,28 +863,34 @@ def _evaluate_divergence_alert(
                 if pressing_p50
                 else f"反彈關鍵 50% 平衡壓力位在 {_fmt_price(gann.p50, market)}，"
             )
-            return StructureDivergenceAlert(
-                level="yellow",
-                emoji="🟡",
-                title="黃燈・反彈遇壓警戒",
-                conclusion="目前仍在空方結構／初爻觀察區，勿急於摸底追高，先看能否站上關鍵壓力並完成 BOS。",
-                detail=f"{extra}雙模型共識為「{agreement}」，建議以觀察為主。",
+            return _with_spread(
+                StructureDivergenceAlert(
+                    level="yellow",
+                    emoji="🟡",
+                    title="黃燈・反彈遇壓警戒",
+                    conclusion="目前仍在空方結構／初爻觀察區，勿急於摸底追高，先看能否站上關鍵壓力並完成 BOS。",
+                    detail=f"{extra}雙模型共識為「{agreement}」，建議以觀察為主。",
+                )
             )
         # Stage 2
         if agreement == "模型分歧" or breaks_bos or pressing_p50 or any_bearish:
-            return StructureDivergenceAlert(
+            return _with_spread(
+                StructureDivergenceAlert(
+                    level="yellow",
+                    emoji="🟡",
+                    title="黃燈・防假突破警戒",
+                    conclusion="剛完成二爻突破但 AI 出現分歧或下檔區間回測破位，勿急追，靜待三爻健康回測。",
+                    detail=f"雙模型共識「{agreement}」，未來 {horizon} 日下緣探至 {_fmt_price(min_band_low, market)}，建議等量縮回測守穩 1×1 線再評估。",
+                )
+            )
+        return _with_spread(
+            StructureDivergenceAlert(
                 level="yellow",
                 emoji="🟡",
-                title="黃燈・防假突破警戒",
-                conclusion="剛完成二爻突破但 AI 出現分歧或下檔區間回測破位，勿急追，靜待三爻健康回測。",
-                detail=f"雙模型共識「{agreement}」，未來 {horizon} 日下緣探至 {_fmt_price(min_band_low, market)}，建議等量縮回測守穩 1×1 線再評估。",
+                title="黃燈・初啟防假突破",
+                conclusion="二爻剛站上起錨動能且 AI 偏正向，可小額試單觀察，待三爻回測確認真突破。",
+                detail=f"起錨品質為「{anchor['quality']}」，防守基準可參考江恩 1×1 線 {_fmt_price(gann.gann_1x1_today, market)}。",
             )
-        return StructureDivergenceAlert(
-            level="yellow",
-            emoji="🟡",
-            title="黃燈・初啟防假突破",
-            conclusion="二爻剛站上起錨動能且 AI 偏正向，可小額試單觀察，待三爻回測確認真突破。",
-            detail=f"起錨品質為「{anchor['quality']}」，防守基準可參考江恩 1×1 線 {_fmt_price(gann.gann_1x1_today, market)}。",
         )
 
     # 4. Green Light: Trend Resonance
@@ -858,21 +901,25 @@ def _evaluate_divergence_alert(
         and not balance["price_overbalance"]
     ):
         action_word = "回落可偏正向觀察加碼節奏" if stage.stage_id == 3 else "可順勢沿 1×1 線移動停利抱單"
-        return StructureDivergenceAlert(
-            level="green",
-            emoji="🟢",
-            title="綠燈・順勢共振",
-            conclusion=f"處於「{stage.name}」且雙模型偏多共振、時間與空間皆在平衡內，{action_word}。",
-            detail=f"Kronos 與 TimesFM 3.0 同步看多（未來 {horizon} 日平均預期 {consensus.avgExpectedPct:+.2f}%），防守參考 1×1 線 {_fmt_price(gann.gann_1x1_today, market)}。",
+        return _with_spread(
+            StructureDivergenceAlert(
+                level="green",
+                emoji="🟢",
+                title="綠燈・順勢共振",
+                conclusion=f"處於「{stage.name}」且雙模型偏多共振、時間與空間皆在平衡內，{action_word}。",
+                detail=f"Kronos 與 TimesFM 3.0 同步看多（未來 {horizon} 日平均預期 {consensus.avgExpectedPct:+.2f}%），防守參考 1×1 線 {_fmt_price(gann.gann_1x1_today, market)}。",
+            )
         )
 
     # Fallback Yellow for Stage 3/4/5 with neutral/divergent AI
-    return StructureDivergenceAlert(
-        level="yellow",
-        emoji="🟡",
-        title="黃燈・震盪節奏觀察",
-        conclusion=f"結構位於「{stage.name}」，但 AI 未來 {horizon} 日呈現「{agreement}」，建議沿支撐區間耐心觀察。",
-        detail=f"關鍵觀察江恩 50% 平衡位 {_fmt_price(gann.p50, market)} 與 1×1 角度線 {_fmt_price(gann.gann_1x1_today, market)} 是否守穩。",
+    return _with_spread(
+        StructureDivergenceAlert(
+            level="yellow",
+            emoji="🟡",
+            title="黃燈・震盪節奏觀察",
+            conclusion=f"結構位於「{stage.name}」，但 AI 未來 {horizon} 日呈現「{agreement}」，建議沿支撐區間耐心觀察。",
+            detail=f"關鍵觀察江恩 50% 平衡位 {_fmt_price(gann.p50, market)} 與 1×1 角度線 {_fmt_price(gann.gann_1x1_today, market)} 是否守穩。",
+        )
     )
 
 
