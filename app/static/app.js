@@ -848,7 +848,14 @@
     els.structGann1x1Val.textContent = `${formatPrice(gl.gann_1x1_today, currency)} · ${gl.gann_1x1_status}`;
 
     // Time balance bar
-    if (bs.D_max != null && bs.D_max > 0) {
+    if (anchor.mode === "bearish_rebound") {
+      const pTag = bs.peak_window_match != null ? `（近 ${bs.peak_window_match} 日窗）` : "";
+      const tTag = bs.trough_window_match != null ? `（近 ${bs.trough_window_match} 日窗）` : "";
+      els.structTimeBalText.textContent = `空方反彈觀察中 · 跌 ${bs.days_from_peak ?? bs.d_now} 日${pTag} ／ 彈 ${bs.days_from_trough ?? 0} 日${tTag}`;
+      els.structTimeBalText.className = "bal-val";
+      els.structTimeBalBar.style.width = `${Math.min(100, (bs.days_from_trough ?? 0) * 8)}%`;
+      els.structTimeBalBar.className = "bal-fill";
+    } else if (bs.D_max != null && bs.D_max > 0) {
       const tPct = Math.min(100, Math.round((bs.d_now / bs.D_max) * 100));
       els.structTimeBalText.textContent = `${bs.d_now} / ${bs.D_max} 日（${bs.time_overbalance ? "超越平衡" : "平衡內"}）`;
       els.structTimeBalText.className = `bal-val ${bs.time_overbalance ? "is-overbalance" : ""}`;
@@ -875,7 +882,15 @@
       els.structPriceBalBar.className = "bal-fill";
     }
 
-    const footParts = [`距起錨 ${bs.days_from_anchor} 交易日`];
+    const footParts =
+      anchor.mode === "bearish_rebound"
+        ? [
+            `自高點下跌 ${bs.days_from_peak ?? bs.days_from_anchor} 日／低點反彈 ${bs.days_from_trough ?? 0} 日`,
+          ]
+        : [`距起錨 ${bs.days_from_anchor} 交易日`];
+    if (bs.dual_window_resonance) {
+      footParts.push("雙重時間窗共振");
+    }
     if (gl.resistance_tests > 0) {
       footParts.push(
         `近 60 日測前高 ${gl.resistance_tests} 次${gl.fourth_test_breakout_hint ? "（第 4 次↑突破率升）" : ""}`
@@ -889,7 +904,10 @@
     els.structAlertConclusion.textContent = al.conclusion;
     els.structAlertDetail.textContent = al.detail;
 
-    if (bs.in_time_window && bs.matched_window) {
+    if (bs.dual_window_resonance) {
+      els.structWindowBadge.textContent = `⏳ 雙重時間窗共振（T${bs.peak_window_match}／T${bs.trough_window_match}）`;
+      els.structWindowBadge.classList.remove("hidden");
+    } else if (bs.in_time_window && bs.matched_window) {
       els.structWindowBadge.textContent = `⏳ 第 ${bs.matched_window} 日變盤窗`;
       els.structWindowBadge.classList.remove("hidden");
     } else if (bs.upcoming_windows?.length) {

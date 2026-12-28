@@ -172,6 +172,11 @@ class StructureBalanceStatus(BaseModel):
     days_from_anchor: int
     in_time_window: bool = False
     matched_window: int | None = None
+    days_from_peak: int | None = None
+    peak_window_match: int | None = None
+    days_from_trough: int | None = None
+    trough_window_match: int | None = None
+    dual_window_resonance: bool = False
     upcoming_windows: list[StructureUpcomingWindow] = Field(default_factory=list)
 
 

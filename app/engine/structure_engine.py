@@ -8,8 +8,10 @@ Design invariants:
 
 from __future__ import annotations
 
+from collections import deque
 import datetime as dt
 import math
+import statistics
 from typing import Any
 
 from app.engine.market_rules import MarketType, next_trading_dates, round_to_tick
@@ -125,6 +127,24 @@ def compute_sma(values: list[float], period: int) -> list[float]:
     return out
 
 
+def compute_valid_vol_ma(values: list[float], period: int = VOL_MA_PERIOD) -> list[float]:
+    """Strictly causal volume moving average excluding anomalous volume <= 0 or NaN bars."""
+    buf: deque[float] = deque(maxlen=period)
+    out: list[float] = []
+    for v in values:
+        if math.isfinite(v) and v > 0.0:
+            buf.append(v)
+        out.append(sum(buf) / len(buf) if buf else 0.0)
+    return out
+
+
+def _match_gann_window(days: int, windows: list[int], tol: int) -> int | None:
+    for w in windows:
+        if abs(days - w) <= tol:
+            return w
+    return None
+
+
 def _detect_causal_swings(
     bars: list[dict[str, Any]],
     left: int = SWING_LEFT,
@@ -188,14 +208,21 @@ def _check_spring_and_volume(
                 if float(bars[r]["close"]) > ref_low:
                     spring_detected = True
                     v_ma = vol_ma20[r] if r < len(vol_ma20) else 0.0
-                    if v_ma > 0 and float(bars[r].get("volume", 0.0)) > vol_mult * v_ma:
+                    raw_v = float(bars[r].get("volume", 0.0))
+                    if math.isfinite(raw_v) and raw_v > 0 and v_ma > 0 and raw_v > vol_mult * v_ma:
                         reclaim_vol_ok = True
                     break
             if spring_detected:
                 break
 
     bos_v_ma = vol_ma20[bos_idx] if bos_idx < len(vol_ma20) else 0.0
-    bos_vol_ok = bos_v_ma > 0 and float(bars[bos_idx].get("volume", 0.0)) > vol_mult * bos_v_ma
+    bos_raw_v = float(bars[bos_idx].get("volume", 0.0))
+    bos_vol_ok = (
+        math.isfinite(bos_raw_v)
+        and bos_raw_v > 0
+        and bos_v_ma > 0
+        and bos_raw_v > vol_mult * bos_v_ma
+    )
 
     return spring_detected, (reclaim_vol_ok or bos_vol_ok)
 
@@ -302,15 +329,21 @@ def _find_objective_anchor(
     p_low_idx = min(range(low_search_start, n), key=lambda i: float(bars[i]["low"]))
     p_low = float(bars[p_low_idx]["low"])
 
-    # If the stock never triggered BOS but is actually at/near highs with no breakdown,
-    # still mark bearish_rebound whenever latest_close < p_high (not yet confirmed bullish BOS).
+    atr_period = int(cfg["ATR_PERIOD"])
+    if p_high_idx >= atr_period - 1:
+        peak_atr = float(atrs[p_high_idx])
+    else:
+        valid_atrs = atrs[atr_period - 1 :] if len(atrs) >= atr_period else atrs
+        peak_atr = float(statistics.median(valid_atrs)) if valid_atrs else float(atrs[p_high_idx])
+
+    # Mark bearish_rebound whenever no active bullish BOS has been established
     return {
         "mode": "bearish_rebound",
         "mode_label": "空方結構／反彈觀察模式",
         "p0": round_to_tick(p_low, market),
         "t0_idx": p_low_idx,
         "t0_date": str(bars[p_low_idx]["date"]),
-        "atr0": max(atrs[p_high_idx], 1e-6),
+        "atr0": max(peak_atr, 1e-6),
         "bos_idx": None,
         "bos_date": None,
         "bos_price": None,
@@ -412,39 +445,60 @@ def _compute_balance_status(
         time_ob = d_max is not None and d_now > d_max
         price_ob = r_max is not None and r_now > r_max
         days_from_anchor = (n - 1) - t0_idx
+        days_from_peak: int | None = None
+        peak_window_match: int | None = None
+        days_from_trough: int | None = None
+        trough_window_match: int | None = None
+        dual_window_resonance = False
+        matched_win = _match_gann_window(days_from_anchor, windows, tol)
+        in_time_window = matched_win is not None
     else:
-        # Bearish rebound mode: measure from peak_idx
+        # Bearish rebound mode: track both peak->today decline days and trough->today rebound days
         peak_idx = int(anchor["peak_idx"]) if anchor["peak_idx"] is not None else 0
+        trough_idx = int(anchor["t0_idx"])
         p_h = float(anchor["peak_price"] or bars[peak_idx]["high"])
         t_h_idx = peak_idx
-        d_now = (n - 1) - peak_idx
+        days_from_peak = (n - 1) - peak_idx
+        days_from_trough = (n - 1) - trough_idx
+        d_now = days_from_peak
         r_now = max(0.0, (p_h - latest_close) / max(p_h, 1e-6))
         d_max = None
         r_max = None
-        first_leg = True
+        first_leg = False
         time_ob = False
         price_ob = False
-        days_from_anchor = (n - 1) - peak_idx
+        days_from_anchor = days_from_peak
 
-    matched_win: int | None = None
-    for w in windows:
-        if abs(days_from_anchor - w) <= tol:
-            matched_win = w
-            break
+        peak_window_match = _match_gann_window(days_from_peak, windows, tol)
+        trough_window_match = _match_gann_window(days_from_trough, windows, tol)
+        dual_window_resonance = (
+            peak_window_match is not None and trough_window_match is not None
+        )
+        matched_win = peak_window_match if peak_window_match is not None else trough_window_match
+        in_time_window = matched_win is not None
 
     upcoming: list[StructureUpcomingWindow] = []
+    seen_dates: set[str] = set()
     for step_idx, f_date in enumerate(future_dates, start=1):
-        fut_days = days_from_anchor + step_idx
-        for w in windows:
-            if fut_days == w:
-                upcoming.append(
-                    StructureUpcomingWindow(
-                        date=f_date,
-                        day_offset=step_idx,
-                        window_day=w,
-                    )
-                )
+        check_days = (
+            [days_from_peak + step_idx, days_from_trough + step_idx]
+            if days_from_peak is not None and days_from_trough is not None
+            else [days_from_anchor + step_idx]
+        )
+        for fut_days in check_days:
+            if f_date in seen_dates:
                 break
+            for w in windows:
+                if fut_days == w:
+                    upcoming.append(
+                        StructureUpcomingWindow(
+                            date=f_date,
+                            day_offset=step_idx,
+                            window_day=w,
+                        )
+                    )
+                    seen_dates.add(f_date)
+                    break
 
     balance = {
         "d_now": d_now,
@@ -455,8 +509,13 @@ def _compute_balance_status(
         "time_overbalance": time_ob,
         "price_overbalance": price_ob,
         "days_from_anchor": days_from_anchor,
-        "in_time_window": matched_win is not None,
+        "in_time_window": in_time_window,
         "matched_window": matched_win,
+        "days_from_peak": days_from_peak,
+        "peak_window_match": peak_window_match,
+        "days_from_trough": days_from_trough,
+        "trough_window_match": trough_window_match,
+        "dual_window_resonance": dual_window_resonance,
         "upcoming_windows": upcoming,
     }
     return balance, p_h, t_h_idx
@@ -852,7 +911,7 @@ def diagnose_structure(
     atrs = compute_atr(use_bars, period=int(cfg["ATR_PERIOD"]))
     vols = [float(b.get("volume", 0.0)) for b in use_bars]
     closes = [float(b["close"]) for b in use_bars]
-    vol_ma20 = compute_sma(vols, int(cfg["VOL_MA_PERIOD"]))
+    vol_ma20 = compute_valid_vol_ma(vols, int(cfg["VOL_MA_PERIOD"]))
     ma20 = compute_sma(closes, int(cfg["EXTENDED_MA_PERIOD"]))
 
     anchor_raw = _find_objective_anchor(use_bars, atrs, vol_ma20, market, cfg)
@@ -896,20 +955,42 @@ def diagnose_structure(
     balance_model = StructureBalanceStatus(**balance_raw)
 
     # Concise enhanced summary text for UI & Gemini context
-    time_txt = (
-        f"回檔 {balance_model.d_now} / {balance_model.D_max} 日（{'超越平衡' if balance_model.time_overbalance else '平衡內'}）"
-        if balance_model.D_max is not None
-        else f"距高點 {balance_model.d_now} 日（首段推進中）"
-    )
-    price_txt = (
-        f"幅度 {balance_model.r_now:.1f}% / {balance_model.R_max:.1f}%（{'超越平衡' if balance_model.price_overbalance else '平衡內'}）"
-        if balance_model.R_max is not None
-        else f"距高點回落 {balance_model.r_now:.1f}%"
-    )
+    if anchor_model.mode == "bearish_rebound":
+        peak_tag = (
+            f"（近 {balance_model.peak_window_match} 日窗）"
+            if balance_model.peak_window_match is not None
+            else ""
+        )
+        trough_tag = (
+            f"（近 {balance_model.trough_window_match} 日窗）"
+            if balance_model.trough_window_match is not None
+            else ""
+        )
+        res_tag = "【雙重時間窗共振】" if balance_model.dual_window_resonance else ""
+        rhythm_txt = (
+            f"空方反彈觀察中：自高點下跌 {balance_model.days_from_peak} 日{peak_tag}／"
+            f"低點反彈 {balance_model.days_from_trough} 日{trough_tag}{res_tag}，"
+            f"距高點仍回落 {balance_model.r_now:.1f}%"
+        )
+        p50_label = "反彈 50% 壓力位"
+    else:
+        time_txt = (
+            f"回檔 {balance_model.d_now} / {balance_model.D_max} 日（{'超越平衡' if balance_model.time_overbalance else '平衡內'}）"
+            if balance_model.D_max is not None
+            else f"距高點 {balance_model.d_now} 日（首段推進中）"
+        )
+        price_txt = (
+            f"幅度 {balance_model.r_now:.1f}% / {balance_model.R_max:.1f}%（{'超越平衡' if balance_model.price_overbalance else '平衡內'}）"
+            if balance_model.R_max is not None
+            else f"距高點回落 {balance_model.r_now:.1f}%"
+        )
+        rhythm_txt = f"{time_txt}、{price_txt}"
+        p50_label = "江恩 50% 平衡位"
+
     enhanced_summary = (
         f"結構位階為「{stage.name}」（{stage.action_hint}），"
-        f"江恩 50% 平衡位 {_fmt_price(gann_levels.p50, market)}、1×1 角度線 {_fmt_price(gann_levels.gann_1x1_today, market)}（{gann_levels.gann_1x1_status}）；"
-        f"節奏評估：{time_txt}、{price_txt}。"
+        f"{p50_label} {_fmt_price(gann_levels.p50, market)}、1×1 角度線 {_fmt_price(gann_levels.gann_1x1_today, market)}（{gann_levels.gann_1x1_status}）；"
+        f"節奏評估：{rhythm_txt}。"
         f"交叉警示：{alert.emoji} {alert.title}——{alert.conclusion}"
     )
 

@@ -167,3 +167,72 @@ def test_case_d_short_history_ipo_guardrail():
     assert CONFIG["ZIGZAG_ATR_MULT"] == 2.5
     assert CONFIG["GANN_SLOPE_ALPHA"] == 0.35
     assert CONFIG["GANN_TIME_WINDOWS"] == [7, 13, 21, 30, 45, 60, 90]
+
+
+def test_case_e_bearish_rebound_dual_days_windows_and_peak_atr():
+    """(e) bearish_rebound outputs days_from_peak & days_from_trough, dual window resonance, and uses peak_date ATR_14."""
+    from app.engine.structure_engine import compute_atr
+
+    # 20 calm bars at 200 -> peak at index 20 (plenty of >=14 bars for peak ATR_14),
+    # then 22 bars falling steadily with escalating panic volatility to trough at index 42,
+    # then 7 bars rebounding -> index 49 (days_from_peak = 29 -> hits 30±1; days_from_trough = 7 -> hits 7±1)
+    closes: list[float] = []
+    # 0..19: calm range near 196..199
+    for i in range(20):
+        closes.append(196.0 + (i % 4) * 0.5)
+    # 20: clear peak at 205
+    closes.append(205.0)
+    # 21..42: 22-bar decline from 202 down to 120 (index 42 = trough)
+    for i in range(1, 23):
+        closes.append(round(205.0 - i * (85.0 / 22.0), 2))
+    # 43..49: 7-bar rebound from 120 up to 145
+    for i in range(1, 8):
+        closes.append(round(120.0 + i * 3.5, 2))
+
+    bars = _make_bars_from_closes(closes)
+    # Inflate intraday range around the trough (bars 38..44) so trough ATR >> peak ATR
+    for idx in range(38, 45):
+        bars[idx]["high"] = round(float(bars[idx]["close"]) * 1.09, 2)
+        bars[idx]["low"] = round(float(bars[idx]["close"]) * 0.91, 2)
+
+    atrs = compute_atr(bars, period=CONFIG["ATR_PERIOD"])
+    expected_peak_atr = atrs[20]
+    trough_atr = atrs[42]
+    assert trough_atr > expected_peak_atr * 1.5
+
+    diag = diagnose_structure(bars, market="TW", horizon=5)
+    assert diag.anchor.mode == "bearish_rebound"
+    assert diag.balance_status.days_from_peak == 29
+    assert diag.balance_status.peak_window_match == 30
+    assert diag.balance_status.days_from_trough == 7
+    assert diag.balance_status.trough_window_match == 7
+    assert diag.balance_status.dual_window_resonance is True
+    assert "空方反彈觀察中" in diag.enhanced_summary
+    assert "首段推進中" not in diag.enhanced_summary
+    assert "雙重時間窗共振" in diag.enhanced_summary
+
+    # Descending 1x1 line must use peak_date ATR_14 rather than panic trough ATR
+    assert abs(diag.anchor.atr0 - expected_peak_atr) < 1e-3
+    assert diag.gann_levels.gann_1x1_slope < 0
+    expected_slope = -CONFIG["GANN_SLOPE_ALPHA"] * expected_peak_atr
+    assert abs(diag.gann_levels.gann_1x1_slope - expected_slope) < 1e-3
+
+
+def test_case_f_vol_ma20_excludes_zero_and_nan_volume_days():
+    """(f) Inserting volume == 0 or NaN anomaly bars must not drag down VOL_MA20."""
+    from app.engine.structure_engine import compute_valid_vol_ma
+
+    closes = [100.0 + i * 0.2 for i in range(40)]
+    vols = [2_000_000.0] * 40
+    # Inject zero-volume holiday/data-glitch bars & NaN inside the final 20 bars
+    vols[25] = 0.0
+    vols[30] = 0.0
+    vols[35] = float("nan")
+    vols[38] = 0.0
+
+    vol_ma = compute_valid_vol_ma(vols, period=20)
+    assert vol_ma[-1] == 2_000_000.0
+
+    bars = _make_bars_from_closes(closes, volumes=vols)
+    diag = diagnose_structure(bars, market="TW", horizon=5)
+    assert diag.vol_ma20 == 2_000_000.0
