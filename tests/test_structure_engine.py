@@ -127,6 +127,9 @@ def test_case_b_time_overbalance_triggers_stage_6_red_alert():
     assert diag.iching_stage.stage_id == 6
     assert "上爻" in diag.iching_stage.name
     assert diag.divergence_alert.level == "red"
+    assert diag.divergence_alert.emoji == "🔴"
+    assert diag.divergence_alert.title == "紅燈・節奏失衡防守"
+    assert diag.divergence_alert.conclusion == "多頭節奏已遭破壞，嚴禁加碼，優先執行分批停利與防守控管。"
 
 
 def test_case_c_bearish_rebound_without_bullish_bos():
@@ -303,3 +306,75 @@ def test_case_g_old_bos_invalidated_and_switches_to_new_bos_avgo_scenario():
     assert 250.0 <= diag.gann_levels.gann_1x1_today <= 460.0
     # Same-direction high spread (>= 10%) reminder must appear in divergence_alert.detail
     assert "預期幅度差距達 12.1%" in diag.divergence_alert.detail
+
+
+def test_case_h_stage_6_overheated_returns_orange_not_red():
+    """(h) Stage 6 triggered only by 20MA overextension + major Gann time window (within balance & above 1x1) -> Orange alert."""
+    closes: list[float] = []
+    # 1. Calm base & swing high at 106, pullback to trough 96 (t0_idx = 22)
+    closes += [100.0] * 15  # 0..14
+    closes += [102.0, 104.0, 106.0, 104.0, 101.0, 98.5, 97.0, 96.0]  # 15..22 (t0_idx = 22)
+    # 2. 21 trading days from t0_idx=22 -> final index = 43 (days_from_anchor = 21, hits 21-day Gann window)
+    # Gentle BOS above 106 then sharp surge in final bars so close is >15% above 20MA while well above 1x1 & at new high
+    closes += [
+        98.0, 101.0, 104.0, 107.5, 109.0, 110.0, 111.0,  # 23..29
+        112.0, 113.0, 114.0, 115.0, 116.0, 117.0, 118.0,  # 30..36
+        120.0, 123.0, 127.0, 132.0, 138.0, 145.0, 152.0,  # 37..43 (21 bars after index 22)
+    ]
+
+    bars = _make_bars_from_closes(closes)
+
+    # Bearish dual-model consensus (AVGO-like overheated + AI bearish whistle)
+    k_bear = ModelForecastSummary(
+        status="ok",
+        model="kronos",
+        asOf=str(bars[-1]["date"]),
+        baseClose=152.0,
+        endClose=144.0,
+        expectedPct=-5.26,
+        direction="偏空",
+        bandLowEnd=138.0,
+        bandHighEnd=150.0,
+        days=[],
+    )
+    t_bear = ModelForecastSummary(
+        status="ok",
+        model="timesfm",
+        asOf=str(bars[-1]["date"]),
+        baseClose=152.0,
+        endClose=146.0,
+        expectedPct=-3.95,
+        direction="偏空",
+        bandLowEnd=140.0,
+        bandHighEnd=151.0,
+        days=[],
+    )
+    c_bear = ConsensusSummary(
+        agreement="雙空共振",
+        consensusDirection="偏空",
+        avgEndClose=145.0,
+        avgExpectedPct=-4.61,
+        modelSpreadPct=1.31,
+        overlapBandLow=140.0,
+        overlapBandHigh=150.0,
+        combinedRangeLow=138.0,
+        combinedRangeHigh=151.0,
+        confidenceLabel="高共識",
+    )
+
+    diag = diagnose_structure(bars, market="US", horizon=5, kronos=k_bear, timesfm=t_bear, consensus=c_bear)
+
+    assert diag.anchor.mode == "bullish_bos"
+    assert diag.balance_status.time_overbalance is False
+    assert diag.balance_status.price_overbalance is False
+    assert diag.gann_levels.gann_1x1_status != "跌破轉弱"
+    assert diag.balance_status.in_time_window is True
+    assert diag.iching_stage.stage_id == 6
+    assert diag.divergence_alert.level == "orange"
+    assert diag.divergence_alert.emoji == "🟠"
+    assert diag.divergence_alert.title == "橘燈・過熱減碼警戒"
+    assert "節奏失衡" not in diag.divergence_alert.title
+    assert "節奏失衡" not in diag.divergence_alert.conclusion
+    assert "節奏失衡" not in diag.divergence_alert.detail
+    assert "且雙模型同步偏空吹哨，短線拉回風險升高。" in diag.divergence_alert.detail
+

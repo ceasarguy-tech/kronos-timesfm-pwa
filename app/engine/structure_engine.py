@@ -808,15 +808,40 @@ def _evaluate_divergence_alert(
             alert.detail = f"{alert.detail}{spread_note}"
         return alert
 
-    # 1. Red Light: Stage 6 — Rhythm Overbalance / Breakdown
+    # 1. Stage 6 — 上爻・亢龍有悔: distinguish structural breakdown (Red) vs. overheated extension (Orange)
     if stage.stage_id == 6:
+        is_structural_breakdown = (
+            bool(balance["time_overbalance"])
+            or bool(balance["price_overbalance"])
+            or gann.gann_1x1_status == "跌破轉弱"
+        )
+        if is_structural_breakdown:
+            return _with_spread(
+                StructureDivergenceAlert(
+                    level="red",
+                    emoji="🔴",
+                    title="紅燈・節奏失衡防守",
+                    conclusion="多頭節奏已遭破壞，嚴禁加碼，優先執行分批停利與防守控管。",
+                    detail=f"{stage.reason}；無論 AI 未來 {horizon} 日是否仍有反彈預估，皆應先尊重節奏失衡訊號。",
+                )
+            )
+        bearish_consensus = agreement == "雙空共振" or (
+            consensus is not None and consensus.consensusDirection == "偏空"
+        )
+        base_detail = (
+            f"{stage.reason}；目前仍維持時間／空間平衡且站於 1×1 線（{_fmt_price(gann.gann_1x1_today, market)}）之上"
+        )
+        if bearish_consensus:
+            detail_text = f"{base_detail}，且雙模型同步偏空吹哨，短線拉回風險升高。"
+        else:
+            detail_text = f"{base_detail}，建議以 1×1 線作為移動停利參考。"
         return _with_spread(
             StructureDivergenceAlert(
-                level="red",
-                emoji="🔴",
-                title="紅燈・節奏失衡防守",
-                conclusion="結構已進入上爻防守區，嚴禁追價或加碼，優先考量分批停利與風險控管。",
-                detail=f"{stage.reason}；無論 AI 未來 {horizon} 日是否仍有反彈預估，皆應先尊重節奏失衡訊號。",
+                level="orange",
+                emoji="🟠",
+                title="橘燈・過熱減碼警戒",
+                conclusion="趨勢節奏尚未破壞，但短線乖離過熱且臨近變盤時間窗，嚴禁追高，建議收緊移動停利或分批鎖利。",
+                detail=detail_text,
             )
         )
 
