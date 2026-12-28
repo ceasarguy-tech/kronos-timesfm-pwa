@@ -77,9 +77,15 @@
 
     setData(payload) {
       this.data = payload;
+      this.activeStructure = payload?.structure_diagnosis || null;
       this.hoverIndex = null;
       this.render();
       this._resetTooltip();
+    }
+
+    setStructureDiagnosis(sd) {
+      this.activeStructure = sd || null;
+      this.render();
     }
 
     _fmtPrice(val) {
@@ -276,7 +282,7 @@
       drawForecastLine("kClose", "#f59e0b", true);
 
       // Structure overlays (Gann 50%, ATR 1x1 line, Anchor P0 & Upcoming Time Windows)
-      const sd = this.data.structure_diagnosis;
+      const sd = this.activeStructure || this.data.structure_diagnosis;
       if (sd && sd.gann_levels) {
         const gl = sd.gann_levels;
         const dateToPoint = new Map();

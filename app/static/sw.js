@@ -1,11 +1,11 @@
-const CACHE_NAME = "pulseforecast-shell-v6";
+const CACHE_NAME = "pulseforecast-shell-v7";
 const SHELL_ASSETS = [
   "/",
   "/manifest.webmanifest",
-  "/static/styles.css?v=4",
-  "/static/chart.js?v=6",
-  "/static/snapshot.js?v=5",
-  "/static/app.js?v=5",
+  "/static/styles.css?v=5",
+  "/static/chart.js?v=7",
+  "/static/snapshot.js?v=6",
+  "/static/app.js?v=6",
   "/static/icons/icon-192.png",
   "/static/icons/icon-512.png",
 ];

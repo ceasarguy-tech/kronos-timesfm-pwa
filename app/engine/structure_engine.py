@@ -52,6 +52,11 @@ VOL_CONVERGENCE_RATIO = 0.85
 EXTENDED_MA_PERIOD = 20
 EXTENDED_DIST_PCT = 0.12
 LOOKBACK_BARS = 250
+DEFAULT_STRUCTURE_WINDOW = 65
+SHORT_STRUCTURE_WINDOW = 45
+STRUCTURE_WINDOWS = [65, 45]
+BEAR_FLIP_DRAWDOWN_PCT = 25.0
+GANN_BEAR_MIN_PRICE_RATIO = 0.50
 VISIBLE_GANN_HISTORY = 45
 
 CONFIG: dict[str, Any] = {
@@ -76,6 +81,11 @@ CONFIG: dict[str, Any] = {
     "EXTENDED_MA_PERIOD": EXTENDED_MA_PERIOD,
     "EXTENDED_DIST_PCT": EXTENDED_DIST_PCT,
     "LOOKBACK_BARS": LOOKBACK_BARS,
+    "DEFAULT_STRUCTURE_WINDOW": DEFAULT_STRUCTURE_WINDOW,
+    "SHORT_STRUCTURE_WINDOW": SHORT_STRUCTURE_WINDOW,
+    "STRUCTURE_WINDOWS": list(STRUCTURE_WINDOWS),
+    "BEAR_FLIP_DRAWDOWN_PCT": BEAR_FLIP_DRAWDOWN_PCT,
+    "GANN_BEAR_MIN_PRICE_RATIO": GANN_BEAR_MIN_PRICE_RATIO,
     "VISIBLE_GANN_HISTORY": VISIBLE_GANN_HISTORY,
 }
 
@@ -229,12 +239,58 @@ def _check_spring_and_volume(
     return spring_detected, (reclaim_vol_ok or bos_vol_ok)
 
 
+def _make_bearish_rebound_anchor(
+    bars: list[dict[str, Any]],
+    atrs: list[float],
+    market: MarketType,
+    cfg: dict[str, Any],
+    p_high_idx: int,
+    last_bearish_break_idx: int = -1,
+    global_offset: int = 0,
+) -> dict[str, Any]:
+    """Construct a bearish_rebound anchor from a given window peak index and subsequent lowest low."""
+    n = len(bars)
+    latest_close = float(bars[-1]["close"])
+    p_high = float(bars[p_high_idx]["high"])
+    low_search_start = p_high_idx if p_high_idx < n - 1 else 0
+    p_low_idx = min(range(low_search_start, n), key=lambda i: float(bars[i]["low"]))
+    p_low = float(bars[p_low_idx]["low"])
+
+    atr_period = int(cfg["ATR_PERIOD"])
+    if (global_offset + p_high_idx) >= atr_period - 1:
+        peak_atr = float(atrs[p_high_idx])
+    else:
+        valid_atrs = atrs[atr_period - 1 :] if len(atrs) >= atr_period else atrs
+        peak_atr = float(statistics.median(valid_atrs)) if valid_atrs else float(atrs[p_high_idx])
+
+    return {
+        "mode": "bearish_rebound",
+        "mode_label": "空方結構／反彈觀察模式",
+        "p0": round_to_tick(p_low, market),
+        "t0_idx": p_low_idx,
+        "t0_date": str(bars[p_low_idx]["date"]),
+        "atr0": max(peak_atr, 1e-6),
+        "bos_idx": None,
+        "bos_date": None,
+        "bos_price": None,
+        "quality": "空方反彈觀察",
+        "spring_detected": False,
+        "volume_confirmed": False,
+        "peak_price": round_to_tick(p_high, market),
+        "peak_date": str(bars[p_high_idx]["date"]),
+        "peak_idx": p_high_idx,
+        "last_bearish_break_idx": last_bearish_break_idx if last_bearish_break_idx >= 0 else None,
+        "latest_close": latest_close,
+    }
+
+
 def _find_objective_anchor(
     bars: list[dict[str, Any]],
     atrs: list[float],
     vol_ma20: list[float],
     market: MarketType,
     cfg: dict[str, Any],
+    global_offset: int = 0,
 ) -> dict[str, Any]:
     """Module A: Strictly causal BOS anchor point with Bearish/Rebound fallback."""
     n = len(bars)
@@ -288,11 +344,6 @@ def _find_objective_anchor(
                 p0_price = float(bars[p0_idx]["low"])
                 gain = close_t - p0_price
                 if gain >= k_mult * atr_t:
-                    # Only record a new BOS anchor if there is no currently valid anchor, OR
-                    # if this new BOS represents a deeper structural pivot (not a shallow continuation
-                    # whose p0 is higher than an active unbroken anchor's wave) — wait: per spec,
-                    # always record every valid BOS candidate so we can pick the latest unbroken one,
-                    # except when an unbroken anchor already exists and this dip is < 2.5*ATR from prior high.
                     spring_ok, vol_ok = _check_spring_and_volume(
                         bars, p0_idx, t, confirmed_lows, vol_ma20, cfg
                     )
@@ -313,8 +364,6 @@ def _find_objective_anchor(
                             "invalidated": False,
                         }
                     )
-
-    latest_close = float(bars[-1]["close"])
 
     # Pick the latest (most recent) valid bullish BOS that has NOT been invalidated by low < p0
     surviving_bos = [c for c in valid_bos_list if not c["invalidated"]]
@@ -339,38 +388,15 @@ def _find_objective_anchor(
     else:
         p_high_idx = max(range(n), key=lambda i: float(bars[i]["high"]))
 
-    p_high = float(bars[p_high_idx]["high"])
-    low_search_start = p_high_idx if p_high_idx < n - 1 else 0
-    p_low_idx = min(range(low_search_start, n), key=lambda i: float(bars[i]["low"]))
-    p_low = float(bars[p_low_idx]["low"])
-
-    atr_period = int(cfg["ATR_PERIOD"])
-    if p_high_idx >= atr_period - 1:
-        peak_atr = float(atrs[p_high_idx])
-    else:
-        valid_atrs = atrs[atr_period - 1 :] if len(atrs) >= atr_period else atrs
-        peak_atr = float(statistics.median(valid_atrs)) if valid_atrs else float(atrs[p_high_idx])
-
-    # Mark bearish_rebound whenever no active bullish BOS has been established
-    return {
-        "mode": "bearish_rebound",
-        "mode_label": "空方結構／反彈觀察模式",
-        "p0": round_to_tick(p_low, market),
-        "t0_idx": p_low_idx,
-        "t0_date": str(bars[p_low_idx]["date"]),
-        "atr0": max(peak_atr, 1e-6),
-        "bos_idx": None,
-        "bos_date": None,
-        "bos_price": None,
-        "quality": "空方反彈觀察",
-        "spring_detected": False,
-        "volume_confirmed": False,
-        "peak_price": round_to_tick(p_high, market),
-        "peak_date": str(bars[p_high_idx]["date"]),
-        "peak_idx": p_high_idx,
-        "last_bearish_break_idx": last_bearish_break_idx if last_bearish_break_idx >= 0 else None,
-        "latest_close": latest_close,
-    }
+    return _make_bearish_rebound_anchor(
+        bars=bars,
+        atrs=atrs,
+        market=market,
+        cfg=cfg,
+        p_high_idx=p_high_idx,
+        last_bearish_break_idx=last_bearish_break_idx,
+        global_offset=global_offset,
+    )
 
 
 def _count_resistance_tests(
@@ -558,6 +584,9 @@ def _build_gann_levels(
 
     series: list[StructureGannPoint] = []
 
+    gann_out_of_range = False
+    gann_today: float | None
+
     if anchor["mode"] == "bullish_bos":
         t0_idx = int(anchor["t0_idx"])
         slope = alpha * atr0
@@ -590,22 +619,39 @@ def _build_gann_levels(
         bear_alpha = float(cfg.get("GANN_BEAR_SLOPE_ALPHA", GANN_BEAR_SLOPE_ALPHA))
         slope = -bear_alpha * atr0
 
-        def gann_val_down(bar_idx: int) -> float:
-            return round_to_tick(max(0.01, p_high + slope * (bar_idx - peak_idx)), market)
+        window_min_low = min(float(b["low"]) for b in bars)
+        min_ratio = float(cfg.get("GANN_BEAR_MIN_PRICE_RATIO", GANN_BEAR_MIN_PRICE_RATIO))
+        floor_cutoff = max(0.01, window_min_low * min_ratio)
+
+        def raw_down(bar_idx: int) -> float:
+            return p_high + slope * (bar_idx - peak_idx)
 
         for idx in range(max(vis_start, peak_idx), n):
-            series.append(StructureGannPoint(date=str(bars[idx]["date"]), value=gann_val_down(idx)))
-        for step_i, f_date in enumerate(future_dates, start=1):
-            series.append(StructureGannPoint(date=f_date, value=gann_val_down((n - 1) + step_i)))
+            rv = raw_down(idx)
+            if rv < floor_cutoff:
+                break
+            series.append(StructureGannPoint(date=str(bars[idx]["date"]), value=round_to_tick(rv, market)))
 
-        gann_today = gann_val_down(n - 1)
-        rel_diff = (latest_close - gann_today) / max(gann_today, 1e-6)
-        if abs(rel_diff) <= tol_pct:
-            gann_status = "貼線測試"
-        elif rel_diff > tol_pct:
-            gann_status = "突破下降線"
+        for step_i, f_date in enumerate(future_dates, start=1):
+            rv = raw_down((n - 1) + step_i)
+            if rv < floor_cutoff:
+                break
+            series.append(StructureGannPoint(date=f_date, value=round_to_tick(rv, market)))
+
+        raw_today = raw_down(n - 1)
+        if raw_today < floor_cutoff:
+            gann_today = None
+            gann_status = "超出區間"
+            gann_out_of_range = True
         else:
-            gann_status = "線下弱勢"
+            gann_today = round_to_tick(raw_today, market)
+            rel_diff = (latest_close - gann_today) / max(gann_today, 1e-6)
+            if abs(rel_diff) <= tol_pct:
+                gann_status = "貼線測試"
+            elif rel_diff > tol_pct:
+                gann_status = "突破下降線"
+            else:
+                gann_status = "線下弱勢"
 
         span = max(0.0, p_high - p0)
         p50 = round_to_tick(p0 + 0.5 * span, market)
@@ -618,6 +664,7 @@ def _build_gann_levels(
     return StructureGannLevels(
         gann_1x1_today=gann_today,
         gann_1x1_status=gann_status,
+        gann_1x1_out_of_range=gann_out_of_range,
         gann_1x1_slope=round(slope, 4),
         gann_1x1_series=series,
         p50=p50,
@@ -848,6 +895,7 @@ def _evaluate_divergence_alert(
     # 2. Orange Light: Pre-Stage-6 Divergence Whistleblower
     lower_band_breaks_1x1 = (
         min_band_low is not None
+        and gann.gann_1x1_today is not None
         and gann.gann_1x1_today > 0
         and min_band_low < gann.gann_1x1_today * 0.985
     )
@@ -948,46 +996,53 @@ def _evaluate_divergence_alert(
     )
 
 
-def diagnose_structure(
-    bars: list[dict[str, Any]],
+def _diagnose_on_window(
+    full_bars: list[dict[str, Any]],
+    full_atrs: list[float],
+    full_vol_ma20: list[float],
+    full_ma20: list[float],
+    full_closes: list[float],
+    target_window: int,
     market: MarketType,
-    horizon: int = 5,
-    kronos: ModelForecastSummary | None = None,
-    timesfm: ModelForecastSummary | None = None,
-    consensus: ConsensusSummary | None = None,
-    future_dates: list[str] | None = None,
-    config_override: dict[str, Any] | None = None,
+    horizon: int,
+    kronos: ModelForecastSummary | None,
+    timesfm: ModelForecastSummary | None,
+    consensus: ConsensusSummary | None,
+    future_dates: list[str],
+    cfg: dict[str, Any],
 ) -> StructureDiagnosis:
-    """Run full I-Ching Six-Line × Gann Space/Time Balance diagnosis on a single-market OHLCV series."""
-    cfg = dict(CONFIG)
-    if config_override:
-        cfg.update(config_override)
+    """Evaluate I-Ching × Gann structure strictly within the trailing `target_window` bars using pre-warmed indicators."""
+    total_len = len(full_bars)
+    win_len = min(total_len, max(10, target_window))
+    global_offset = total_len - win_len
 
-    lookback = int(cfg["LOOKBACK_BARS"])
-    use_bars = bars[-lookback:] if len(bars) > lookback else list(bars)
-    n = len(use_bars)
+    use_bars = full_bars[global_offset:]
+    atrs = full_atrs[global_offset:]
+    vol_ma20 = full_vol_ma20[global_offset:]
+    ma20 = full_ma20[global_offset:]
+    closes = full_closes[global_offset:]
 
-    if n < 10:
-        raise ValueError("結構診斷至少需要 10 根有效日 K。")
-
-    # Resolve future trading dates for Gann 1x1 projection & upcoming time windows
-    if future_dates is None:
-        if kronos and kronos.status == "ok" and kronos.days:
-            future_dates = [d.date for d in kronos.days]
-        elif timesfm and timesfm.status == "ok" and timesfm.days:
-            future_dates = [d.date for d in timesfm.days]
-        else:
-            last_dt = dt.date.fromisoformat(str(use_bars[-1]["date"]))
-            future_dates = [d.isoformat() for d in next_trading_dates(last_dt, horizon, market)]
-
-    atrs = compute_atr(use_bars, period=int(cfg["ATR_PERIOD"]))
-    vols = [float(b.get("volume", 0.0)) for b in use_bars]
-    closes = [float(b["close"]) for b in use_bars]
-    vol_ma20 = compute_valid_vol_ma(vols, int(cfg["VOL_MA_PERIOD"]))
-    ma20 = compute_sma(closes, int(cfg["EXTENDED_MA_PERIOD"]))
-
-    anchor_raw = _find_objective_anchor(use_bars, atrs, vol_ma20, market, cfg)
+    anchor_raw = _find_objective_anchor(use_bars, atrs, vol_ma20, market, cfg, global_offset=global_offset)
     balance_raw, p_h, t_h_idx = _compute_balance_status(use_bars, anchor_raw, future_dates, cfg)
+
+    # Forced bearish flip: if a bullish BOS has suffered deep drawdown (>= BEAR_FLIP_DRAWDOWN_PCT)
+    # AND latest close is already below P50, invalidate the bullish anchor and switch to bearish_rebound.
+    bear_flip_pct = float(cfg.get("BEAR_FLIP_DRAWDOWN_PCT", BEAR_FLIP_DRAWDOWN_PCT))
+    if anchor_raw["mode"] == "bullish_bos":
+        p0_val = float(anchor_raw["p0"])
+        p50_check = p0_val + 0.5 * max(0.0, p_h - p0_val)
+        if closes[-1] < p50_check and float(balance_raw["r_now"]) >= bear_flip_pct:
+            win_peak_idx = max(range(win_len), key=lambda i: float(use_bars[i]["high"]))
+            anchor_raw = _make_bearish_rebound_anchor(
+                bars=use_bars,
+                atrs=atrs,
+                market=market,
+                cfg=cfg,
+                p_high_idx=win_peak_idx,
+                global_offset=global_offset,
+            )
+            balance_raw, p_h, t_h_idx = _compute_balance_status(use_bars, anchor_raw, future_dates, cfg)
+
     gann_levels = _build_gann_levels(use_bars, anchor_raw, p_h, t_h_idx, future_dates, market, cfg)
     stage = _classify_iching_stage(use_bars, atrs, vol_ma20, ma20, anchor_raw, gann_levels, balance_raw, cfg)
     alert = _evaluate_divergence_alert(
@@ -1005,9 +1060,9 @@ def diagnose_structure(
 
     data_note: str | None = None
     data_sufficiency = "full"
-    if n < lookback:
+    if win_len < target_window:
         data_sufficiency = "partial"
-        data_note = f"可用歷史資料共 {n} 個交易日（少於標準 {lookback} 日），已依現有區間完成防呆計算。"
+        data_note = f"可用歷史資料共 {win_len} 個交易日（少於標準 {target_window} 日視窗），已依現有區間完成防呆計算。"
 
     anchor_model = StructureAnchor(
         mode=anchor_raw["mode"],
@@ -1059,15 +1114,22 @@ def diagnose_structure(
         rhythm_txt = f"{time_txt}、{price_txt}"
         p50_label = "江恩 50% 平衡位"
 
+    gann_1x1_desc = (
+        "1×1 角度線 超出區間（急殺失真）"
+        if gann_levels.gann_1x1_out_of_range or gann_levels.gann_1x1_today is None
+        else f"1×1 角度線 {_fmt_price(gann_levels.gann_1x1_today, market)}（{gann_levels.gann_1x1_status}）"
+    )
+
     enhanced_summary = (
-        f"結構位階為「{stage.name}」（{stage.action_hint}），"
-        f"{p50_label} {_fmt_price(gann_levels.p50, market)}、1×1 角度線 {_fmt_price(gann_levels.gann_1x1_today, market)}（{gann_levels.gann_1x1_status}）；"
+        f"【{target_window} 日視窗】結構位階為「{stage.name}」（{stage.action_hint}），"
+        f"{p50_label} {_fmt_price(gann_levels.p50, market)}、{gann_1x1_desc}；"
         f"節奏評估：{rhythm_txt}。"
         f"交叉警示：{alert.emoji} {alert.title}——{alert.conclusion}"
     )
 
     return StructureDiagnosis(
-        bars_analyzed=n,
+        window_bars=target_window,
+        bars_analyzed=win_len,
         data_sufficiency=data_sufficiency,
         data_note=data_note,
         atr14=round(float(atrs[-1]), 4),
@@ -1079,3 +1141,126 @@ def diagnose_structure(
         divergence_alert=alert,
         enhanced_summary=enhanced_summary,
     )
+
+
+def _prepare_warmup_context(
+    bars: list[dict[str, Any]],
+    market: MarketType,
+    horizon: int,
+    kronos: ModelForecastSummary | None,
+    timesfm: ModelForecastSummary | None,
+    future_dates: list[str] | None,
+    cfg: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[float], list[float], list[float], list[float], list[str]]:
+    """Warm up ATR_14, valid VOL_MA20, and MA20 across up to 250 bars of single-market history."""
+    warmup_limit = int(cfg["LOOKBACK_BARS"])
+    full_bars = bars[-warmup_limit:] if len(bars) > warmup_limit else list(bars)
+    if len(full_bars) < 10:
+        raise ValueError("結構診斷至少需要 10 根有效日 K。")
+
+    if future_dates is None:
+        if kronos and kronos.status == "ok" and kronos.days:
+            future_dates = [d.date for d in kronos.days]
+        elif timesfm and timesfm.status == "ok" and timesfm.days:
+            future_dates = [d.date for d in timesfm.days]
+        else:
+            last_dt = dt.date.fromisoformat(str(full_bars[-1]["date"]))
+            future_dates = [d.isoformat() for d in next_trading_dates(last_dt, horizon, market)]
+
+    full_atrs = compute_atr(full_bars, period=int(cfg["ATR_PERIOD"]))
+    full_vols = [float(b.get("volume", 0.0)) for b in full_bars]
+    full_closes = [float(b["close"]) for b in full_bars]
+    full_vol_ma20 = compute_valid_vol_ma(full_vols, int(cfg["VOL_MA_PERIOD"]))
+    full_ma20 = compute_sma(full_closes, int(cfg["EXTENDED_MA_PERIOD"]))
+    return full_bars, full_atrs, full_vol_ma20, full_ma20, full_closes, future_dates
+
+
+def diagnose_structure(
+    bars: list[dict[str, Any]],
+    market: MarketType,
+    horizon: int = 5,
+    kronos: ModelForecastSummary | None = None,
+    timesfm: ModelForecastSummary | None = None,
+    consensus: ConsensusSummary | None = None,
+    future_dates: list[str] | None = None,
+    config_override: dict[str, Any] | None = None,
+    lookback_bars: int | None = None,
+) -> StructureDiagnosis:
+    """Run I-Ching Six-Line × Gann diagnosis for a single structure window (default: 65 trading days)
+    using up to 250 bars of indicator warmup."""
+    cfg = dict(CONFIG)
+    if config_override:
+        cfg.update(config_override)
+
+    full_bars, full_atrs, full_vol_ma20, full_ma20, full_closes, resolved_future = _prepare_warmup_context(
+        bars=bars,
+        market=market,
+        horizon=horizon,
+        kronos=kronos,
+        timesfm=timesfm,
+        future_dates=future_dates,
+        cfg=cfg,
+    )
+    target_window = int(lookback_bars) if lookback_bars is not None else int(cfg["DEFAULT_STRUCTURE_WINDOW"])
+    return _diagnose_on_window(
+        full_bars=full_bars,
+        full_atrs=full_atrs,
+        full_vol_ma20=full_vol_ma20,
+        full_ma20=full_ma20,
+        full_closes=full_closes,
+        target_window=target_window,
+        market=market,
+        horizon=horizon,
+        kronos=kronos,
+        timesfm=timesfm,
+        consensus=consensus,
+        future_dates=resolved_future,
+        cfg=cfg,
+    )
+
+
+def diagnose_structure_windows(
+    bars: list[dict[str, Any]],
+    market: MarketType,
+    horizon: int = 5,
+    kronos: ModelForecastSummary | None = None,
+    timesfm: ModelForecastSummary | None = None,
+    consensus: ConsensusSummary | None = None,
+    future_dates: list[str] | None = None,
+    config_override: dict[str, Any] | None = None,
+    windows: list[int] | None = None,
+) -> dict[str, StructureDiagnosis]:
+    """Compute structure diagnoses across multiple windows (default: 65-day quarterly & 45-day short swing)
+    in a single pass sharing the 250-bar indicator warmup."""
+    cfg = dict(CONFIG)
+    if config_override:
+        cfg.update(config_override)
+
+    full_bars, full_atrs, full_vol_ma20, full_ma20, full_closes, resolved_future = _prepare_warmup_context(
+        bars=bars,
+        market=market,
+        horizon=horizon,
+        kronos=kronos,
+        timesfm=timesfm,
+        future_dates=future_dates,
+        cfg=cfg,
+    )
+    target_windows = windows if windows is not None else [int(w) for w in cfg["STRUCTURE_WINDOWS"]]
+    results: dict[str, StructureDiagnosis] = {}
+    for w in target_windows:
+        results[str(int(w))] = _diagnose_on_window(
+            full_bars=full_bars,
+            full_atrs=full_atrs,
+            full_vol_ma20=full_vol_ma20,
+            full_ma20=full_ma20,
+            full_closes=full_closes,
+            target_window=int(w),
+            market=market,
+            horizon=horizon,
+            kronos=kronos,
+            timesfm=timesfm,
+            consensus=consensus,
+            future_dates=resolved_future,
+            cfg=cfg,
+        )
+    return results

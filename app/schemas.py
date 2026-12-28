@@ -140,8 +140,9 @@ class StructureGannPoint(BaseModel):
 
 
 class StructureGannLevels(BaseModel):
-    gann_1x1_today: float
-    gann_1x1_status: Literal["線上強勢", "貼線測試", "跌破轉弱", "突破下降線", "線下弱勢"]
+    gann_1x1_today: float | None = None
+    gann_1x1_status: Literal["線上強勢", "貼線測試", "跌破轉弱", "突破下降線", "線下弱勢", "超出區間"]
+    gann_1x1_out_of_range: bool = False
     gann_1x1_slope: float
     gann_1x1_series: list[StructureGannPoint] = Field(default_factory=list)
     p50: float
@@ -196,6 +197,7 @@ class StructureDivergenceAlert(BaseModel):
 
 
 class StructureDiagnosis(BaseModel):
+    window_bars: int = 65
     bars_analyzed: int
     data_sufficiency: Literal["full", "partial"] = "full"
     data_note: str | None = None
@@ -220,6 +222,7 @@ class ForecastResponse(BaseModel):
     timesfm: ModelForecastSummary
     consensus: ConsensusSummary
     structure_diagnosis: StructureDiagnosis | None = None
+    structure_diagnosis_by_window: dict[str, StructureDiagnosis] | None = None
     aiSummary: AISummary
     disclaimer: str = "本系統為開源時間序列模型（Kronos / TimesFM 3.0）與確定性江恩／易經結構指標之統計推演與 AI 輔助整理，僅供個人研究參考，不構成任何投資建議。"
 

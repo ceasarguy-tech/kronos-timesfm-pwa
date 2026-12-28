@@ -87,10 +87,15 @@ def test_tw_and_us_forecast_5d_10d_and_cache(tmp_path: Path):
     assert d1["aiSummary"]["source"] == "rule_based"
     assert d1["aiSummary"]["headline"]
     assert d1["structure_diagnosis"] is not None
-    assert d1["structure_diagnosis"]["bars_analyzed"] == 250
+    assert d1["structure_diagnosis"]["window_bars"] == 65
+    assert d1["structure_diagnosis"]["bars_analyzed"] == 65
+    assert d1["structure_diagnosis_by_window"] is not None
+    assert set(d1["structure_diagnosis_by_window"].keys()) == {"65", "45"}
+    assert d1["structure_diagnosis_by_window"]["65"]["window_bars"] == 65
+    assert d1["structure_diagnosis_by_window"]["45"]["window_bars"] == 45
+    assert d1["structure_diagnosis_by_window"]["45"]["bars_analyzed"] == 45
     assert 1 <= d1["structure_diagnosis"]["iching_stage"]["stage_id"] <= 6
     assert d1["structure_diagnosis"]["divergence_alert"]["level"] in {"green", "yellow", "orange", "red"}
-    assert len(d1["structure_diagnosis"]["gann_levels"]["gann_1x1_series"]) > 0
 
     # Second identical call hits SQLite cache
     r2 = client.post("/v1/forecast", headers=headers, json={"symbol": "2330", "horizon": 5})
@@ -107,4 +112,6 @@ def test_tw_and_us_forecast_5d_10d_and_cache(tmp_path: Path):
     assert len(d3["kronos"]["days"]) == 10
     assert len(d3["timesfm"]["days"]) == 10
     assert d3["structure_diagnosis"] is not None
-    assert d3["structure_diagnosis"]["bars_analyzed"] == 250
+    assert d3["structure_diagnosis"]["window_bars"] == 65
+    assert d3["structure_diagnosis"]["bars_analyzed"] == 65
+    assert set(d3["structure_diagnosis_by_window"].keys()) == {"65", "45"}

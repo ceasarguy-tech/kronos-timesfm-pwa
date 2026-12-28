@@ -90,6 +90,7 @@
     resAiSourceBadge: document.getElementById("resAiSourceBadge"),
     resAiHeadline: document.getElementById("resAiHeadline"),
     resAiSummary: document.getElementById("resAiSummary"),
+    resAiStructNote: document.getElementById("resAiStructNote"),
     resAiWatch: document.getElementById("resAiWatch"),
     resAiSignals: document.getElementById("resAiSignals"),
     resAiRisks: document.getElementById("resAiRisks"),
@@ -97,6 +98,8 @@
     chartHorizonLabel: document.getElementById("chartHorizonLabel"),
     overlayChips: Array.from(document.querySelectorAll(".overlay-chip")),
     structureCard: document.getElementById("structureCard"),
+    structWindowToggle: document.getElementById("structWindowToggle"),
+    structWindowBtns: Array.from(document.querySelectorAll("[data-struct-window]")),
     structModeBadge: document.getElementById("structModeBadge"),
     structBarsBadge: document.getElementById("structBarsBadge"),
     structActionHint: document.getElementById("structActionHint"),
@@ -126,6 +129,7 @@
   };
 
   let activeHorizon = 5;
+  let activeStructWindow = "65";
   let lastPayload = null;
   let activeSnapshotId = "";
   let vaultFilter = "all";
@@ -509,12 +513,12 @@
       els.resAiWarning.classList.add("hidden");
     }
 
-    // Chart
+    // Chart & I-Ching Six-Line x Gann Structure Diagnosis (default 65-day quarterly window)
+    activeStructWindow = "65";
     els.chartHorizonLabel.textContent = String(horizon);
     chart.setData(data);
-
-    // I-Ching Six-Line x Gann Structure Diagnosis Card
-    renderStructureDiagnosis(data.structure_diagnosis, cur);
+    updateWindowToggleUI(data);
+    applyActiveStructureWindow();
 
     // Daily Table
     els.dailyTableBody.innerHTML = "";
@@ -625,16 +629,17 @@
   }
 
   async function handleShareCard() {
-    if (!lastPayload) return;
+    const payload = getEffectivePayload();
+    if (!payload) return;
     els.shareCardBtn.disabled = true;
     try {
       const colorMode = document.body.dataset.colorMode || "tw";
-      const { blob, filename } = await renderSnapshotCardBlob(lastPayload, colorMode);
+      const { blob, filename } = await renderSnapshotCardBlob(payload, colorMode);
       if (!blob) throw new Error("無法產生快照圖卡");
 
       const file = new File([blob], filename, { type: "image/png" });
-      const shareText = buildShareText(lastPayload);
-      const shareTitle = `PulseForecast｜${lastPayload.meta.displayCode} 未來 ${lastPayload.horizon} 日雙模型預測`;
+      const shareText = buildShareText(payload);
+      const shareTitle = `PulseForecast｜${payload.meta.displayCode} 未來 ${payload.horizon} 日雙模型預測`;
 
       if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) {
         await navigator.share({
@@ -661,11 +666,12 @@
   }
 
   async function handleDownloadCard() {
-    if (!lastPayload) return;
+    const payload = getEffectivePayload();
+    if (!payload) return;
     els.downloadCardBtn.disabled = true;
     try {
       const colorMode = document.body.dataset.colorMode || "tw";
-      const { blob, filename } = await renderSnapshotCardBlob(lastPayload, colorMode);
+      const { blob, filename } = await renderSnapshotCardBlob(payload, colorMode);
       if (!blob) throw new Error("無法產生快照圖卡");
       triggerBlobDownload(blob, filename);
       showToast(`已儲存圖卡：${filename}`);
@@ -797,6 +803,99 @@
     });
   }
 
+  function getActiveStructure(data) {
+    if (!data) return null;
+    const map = data.structure_diagnosis_by_window;
+    if (map && map[activeStructWindow]) {
+      return map[activeStructWindow];
+    }
+    return data.structure_diagnosis || null;
+  }
+
+  function getEffectivePayload() {
+    if (!lastPayload) return null;
+    const sd = getActiveStructure(lastPayload);
+    if (!sd || sd === lastPayload.structure_diagnosis) return lastPayload;
+    return { ...lastPayload, structure_diagnosis: sd };
+  }
+
+  function updateWindowToggleUI(data) {
+    if (!els.structWindowToggle) return;
+    const map = data?.structure_diagnosis_by_window;
+    const hasBoth = Boolean(map && map["65"] && map["45"]);
+    els.structWindowToggle.classList.toggle("hidden", !hasBoth);
+    for (const btn of els.structWindowBtns) {
+      const isActive = btn.dataset.structWindow === activeStructWindow;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-pressed", String(isActive));
+    }
+  }
+
+  function syncAiSummaryForWindow(data, sd) {
+    if (!data || !data.aiSummary) return;
+    const { aiSummary, consensus, meta } = data;
+    const cur = meta.currency;
+    const baseSd = data.structure_diagnosis_by_window?.["65"] || data.structure_diagnosis;
+
+    if (aiSummary.source === "disabled" && sd?.enhanced_summary) {
+      els.resAiSummary.textContent = sd.enhanced_summary;
+      if (els.resAiStructNote) els.resAiStructNote.classList.add("hidden");
+    } else if (
+      aiSummary.source === "rule_based" &&
+      sd?.enhanced_summary &&
+      baseSd?.enhanced_summary &&
+      aiSummary.plainSummary.includes(baseSd.enhanced_summary)
+    ) {
+      els.resAiSummary.textContent = aiSummary.plainSummary.replace(
+        baseSd.enhanced_summary,
+        sd.enhanced_summary
+      );
+      if (els.resAiStructNote) els.resAiStructNote.classList.add("hidden");
+    } else {
+      els.resAiSummary.textContent = aiSummary.plainSummary;
+      if (els.resAiStructNote) {
+        if (sd?.enhanced_summary && activeStructWindow !== "65") {
+          els.resAiStructNote.textContent = `短波 ${sd.window_bars || 45} 日結構對照｜${sd.enhanced_summary}`;
+          els.resAiStructNote.classList.remove("hidden");
+        } else {
+          els.resAiStructNote.classList.add("hidden");
+        }
+      }
+    }
+
+    // Update watch levels bar cleanly when switching between 65-day and 45-day windows
+    if (sd && sd.gann_levels) {
+      const aiPart =
+        consensus.overlapBandLow != null && consensus.overlapBandHigh != null
+          ? `AI 重疊區間 ${formatPrice(consensus.overlapBandLow, cur)}～${formatPrice(consensus.overlapBandHigh, cur)}`
+          : `AI 綜合區間 ${formatPrice(consensus.combinedRangeLow, cur)}～${formatPrice(consensus.combinedRangeHigh, cur)}`;
+      const gl = sd.gann_levels;
+      const p50Label = sd.anchor?.mode === "bearish_rebound" ? "反彈 50% 壓力" : "江恩 50% 平衡";
+      const gann1x1Txt =
+        gl.gann_1x1_out_of_range || gl.gann_1x1_today == null
+          ? "超出區間"
+          : formatPrice(gl.gann_1x1_today, cur);
+      const winLabel = sd.window_bars ? `${sd.window_bars}日 ` : "";
+      els.resAiWatch.textContent = `關鍵觀察區間｜${aiPart} ｜ ${winLabel}${p50Label} ${formatPrice(gl.p50, cur)} ／ 1×1 線 ${gann1x1Txt}`;
+      els.resAiWatch.classList.remove("hidden");
+    }
+
+    // Keep shareable text summary synced with active window
+    const effective = getEffectivePayload();
+    if (effective) {
+      els.shareSummarySource.value = buildShareText(effective);
+    }
+  }
+
+  function applyActiveStructureWindow() {
+    if (!lastPayload) return;
+    const sd = getActiveStructure(lastPayload);
+    const cur = lastPayload.meta.currency;
+    chart.setStructureDiagnosis(sd);
+    renderStructureDiagnosis(sd, cur);
+    syncAiSummaryForWindow(lastPayload, sd);
+  }
+
   function renderStructureDiagnosis(sd, currency) {
     if (!els.structureCard) return;
     if (!sd || !sd.iching_stage || !sd.gann_levels) {
@@ -808,7 +907,9 @@
     const { anchor, gann_levels: gl, balance_status: bs, iching_stage: st, divergence_alert: al } = sd;
 
     els.structModeBadge.textContent = anchor.mode_label || "結構診斷";
-    els.structBarsBadge.textContent = `${sd.bars_analyzed} 日計算`;
+    els.structBarsBadge.textContent = sd.window_bars
+      ? `${sd.window_bars} 日視窗`
+      : `${sd.bars_analyzed} 日計算`;
 
     // Left: I-Ching Stage
     els.structStageName.textContent = st.name;
@@ -845,7 +946,10 @@
       els.structP50Label.textContent = "江恩 50% 平衡位";
     }
     els.structP50Val.textContent = formatPrice(gl.p50, currency);
-    els.structGann1x1Val.textContent = `${formatPrice(gl.gann_1x1_today, currency)} · ${gl.gann_1x1_status}`;
+    els.structGann1x1Val.textContent =
+      gl.gann_1x1_out_of_range || gl.gann_1x1_today == null
+        ? "超出區間（急殺失真）"
+        : `${formatPrice(gl.gann_1x1_today, currency)} · ${gl.gann_1x1_status}`;
 
     // Time balance bar
     if (anchor.mode === "bearish_rebound") {
@@ -924,6 +1028,17 @@
     } else {
       els.structDataNote.classList.add("hidden");
     }
+  }
+
+  for (const btn of els.structWindowBtns) {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.structWindow;
+      if (!target || target === activeStructWindow) return;
+      if (!lastPayload?.structure_diagnosis_by_window?.[target]) return;
+      activeStructWindow = target;
+      updateWindowToggleUI(lastPayload);
+      applyActiveStructureWindow();
+    });
   }
 
   for (const chip of els.overlayChips) {

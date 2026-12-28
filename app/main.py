@@ -22,7 +22,7 @@ from app.engine.gemini_summary import build_rule_based_summary, generate_dual_mo
 from app.engine.kronos_runner import KronosRunner
 from app.engine.market_data import StockDataBundle, build_synthetic_bundle, fetch_stock_bundle
 from app.engine.market_rules import TAIPEI_TZ
-from app.engine.structure_engine import diagnose_structure
+from app.engine.structure_engine import diagnose_structure_windows
 from app.engine.timesfm_runner import TimesFMRunner
 from app.schemas import (
     AISummary,
@@ -142,7 +142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         # Never share cache across user-supplied custom keys when force_refresh is set;
         # base numeric forecasts share the same trading-day cache key cleanly.
-        cache_key = f"{bundle.market}:{bundle.symbol}:{bundle.as_of}:h{req.horizon}:{ai_cache_tag}:v5"
+        cache_key = f"{bundle.market}:{bundle.symbol}:{bundle.as_of}:h{req.horizon}:{ai_cache_tag}:v6"
 
         if not req.force_refresh:
             cached_payload = cache.get(cache_key)
@@ -175,18 +175,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         consensus = build_consensus(kronos_res, timesfm_res, bundle.market)
 
-        # Run deterministic I-Ching x Gann structure diagnosis on full single-market history (up to 250 bars)
+        # Run deterministic I-Ching x Gann structure diagnosis across 65-day & 45-day windows
+        # (indicators warmed up on up to 250 bars of single-market history, zero GPU cost)
+        structure_by_window = None
         structure_diag = None
         try:
-            structure_diag = diagnose_structure(
+            structure_by_window = diagnose_structure_windows(
                 bars=bundle.bars,
                 market=bundle.market,
                 horizon=req.horizon,
                 kronos=kronos_res,
                 timesfm=timesfm_res,
                 consensus=consensus,
+                windows=[65, 45],
             )
+            structure_diag = structure_by_window.get("65")
         except Exception:
+            structure_by_window = None
             structure_diag = None
 
         if not req.include_ai_summary:
@@ -246,6 +251,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             timesfm=timesfm_res,
             consensus=consensus,
             structure_diagnosis=structure_diag,
+            structure_diagnosis_by_window=structure_by_window,
             aiSummary=ai_summary,
         )
 

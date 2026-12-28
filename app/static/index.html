@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
 </head>
 <body data-color-mode="tw">
   <div class="app-shell">
@@ -250,8 +250,12 @@
               <h3>易經六爻 × 江恩節奏診斷</h3>
             </div>
             <div class="structure-meta-badges">
+              <div id="structWindowToggle" class="window-toggle hidden" role="group" aria-label="波段視窗切換">
+                <button type="button" class="win-btn active" data-struct-window="65" aria-pressed="true">季波 65日</button>
+                <button type="button" class="win-btn" data-struct-window="45" aria-pressed="false">短波 45日</button>
+              </div>
               <span id="structModeBadge" class="meta-chip">多頭 BOS 結構</span>
-              <span id="structBarsBadge" class="meta-chip">250 日計算</span>
+              <span id="structBarsBadge" class="meta-chip">65 日視窗</span>
             </div>
           </div>
 
@@ -339,6 +343,7 @@
           </div>
           <p id="resAiHeadline" class="ai-headline">--</p>
           <p id="resAiSummary" class="ai-body">--</p>
+          <p id="resAiStructNote" class="ai-struct-note hidden"></p>
           <div id="resAiWatch" class="ai-watch hidden"></div>
           <div class="ai-columns">
             <div class="ai-col">
@@ -439,8 +444,8 @@
     </form>
   </dialog>
 
-  <script src="/static/chart.js?v=6"></script>
-  <script src="/static/snapshot.js?v=5"></script>
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/chart.js?v=7"></script>
+  <script src="/static/snapshot.js?v=6"></script>
+  <script src="/static/app.js?v=6"></script>
 </body>
 </html>

@@ -378,3 +378,63 @@ def test_case_h_stage_6_overheated_returns_orange_not_red():
     assert "節奏失衡" not in diag.divergence_alert.detail
     assert "且雙模型同步偏空吹哨，短線拉回風險升高。" in diag.divergence_alert.detail
 
+
+def test_case_i_windowed_scan_ignores_stale_200d_peak_1513_scenario():
+    """(i) 1513-like scenario: huge peak 200 bars ago, recent 65/45 bars form a double-bottom box -> P50/anchor stay in recent box."""
+    from app.engine.structure_engine import diagnose_structure_windows
+
+    closes: list[float] = []
+    # 1. Stale peak ~260 about 180-200 bars ago, followed by slow slide into 150-168 box
+    closes += [210.0 + i * 2.5 for i in range(20)]  # peaks around 257.5
+    closes += [255.0 - i * 0.85 for i in range(115)]  # down to ~158
+    # 2. Recent 65 bars: clean double-bottom box between 145 and 170
+    closes += [160.0 - i * 1.0 for i in range(15)]  # down to 146
+    closes += [145.0, 148.0, 152.0, 156.0, 160.0, 162.0, 158.0, 154.0, 150.0, 147.0]
+    closes += [146.0, 149.0, 153.0, 157.0, 161.0, 164.0, 166.0, 168.0, 167.0, 165.0]
+    closes += [164.0, 163.0, 164.5, 166.0, 167.5, 168.5, 169.0, 168.0, 167.0, 166.5]
+    closes += [165.5, 166.0, 167.0, 168.0, 169.5, 170.0, 169.0, 168.0, 167.5, 168.5]
+    closes += [169.0, 168.5, 168.0, 167.5, 168.0, 168.5, 169.0, 168.5, 168.0, 168.5]
+
+    bars = _make_bars_from_closes(closes)
+    assert len(bars) >= 200
+
+    res = diagnose_structure_windows(bars, market="TW", horizon=5, windows=[65, 45])
+    assert set(res.keys()) == {"65", "45"}
+
+    for key, expected_win in (("65", 65), ("45", 45)):
+        d = res[key]
+        assert d.window_bars == expected_win
+        assert d.bars_analyzed == expected_win
+        # Must NOT be hijacked by the 257.5 peak from 180+ bars ago
+        assert d.gann_levels.wave_high < 180.0
+        assert 140.0 <= d.gann_levels.p50 <= 175.0
+        assert d.anchor.p0 >= 140.0
+
+
+def test_case_j_deep_drawdown_below_p50_forces_bearish_rebound_4958_scenario():
+    """(j) 4958-like scenario: bullish BOS followed by >25% crash below P50 -> forced bearish_rebound & no 0.01 1x1 line."""
+    closes: list[float] = []
+    # Warmup bars
+    closes += [100.0 + (i % 4) * 0.5 for i in range(40)]
+    # Within trailing 65 bars: base at 98, swing high at 105, dip to 96, strong BOS rally to 170
+    closes += [101.0, 103.0, 105.0, 103.0, 100.0, 97.0, 96.0, 98.0]
+    closes += [102.0, 108.0, 115.0, 124.0, 134.0, 145.0, 156.0, 164.0, 170.0]
+    # Severe >25% crash from 170 down to 118 (above p0=96 so low<p0 NOT triggered, yet below P50=(96+170)/2=133 and >30% drawdown!)
+    closes += [164.0, 156.0, 148.0, 140.0, 133.0, 127.0, 122.0, 118.0, 120.0, 119.0]
+
+    bars = _make_bars_from_closes(closes)
+    diag = diagnose_structure(bars, market="TW", horizon=5, lookback_bars=65)
+
+    assert CONFIG["BEAR_FLIP_DRAWDOWN_PCT"] == 25.0
+    assert diag.anchor.mode == "bearish_rebound"
+    assert diag.iching_stage.stage_id == 1
+    assert diag.anchor.peak_price is not None and diag.anchor.peak_price >= 168.0
+    # Rebound 50% resistance is recalculated between peak (~170) and post-peak trough (~118) -> ~144
+    assert 138.0 <= diag.gann_levels.p50 <= 152.0
+    # Ensure no degenerate 0.01 values in descending 1x1 series
+    for pt in diag.gann_levels.gann_1x1_series:
+        assert pt.value > 1.0
+    if diag.gann_levels.gann_1x1_today is not None:
+        assert diag.gann_levels.gann_1x1_today > 1.0
+
+

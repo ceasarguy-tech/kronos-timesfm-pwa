@@ -76,10 +76,12 @@ def _build_combined_watch_levels(
         return ai_part
     gl = structure.gann_levels
     p50_label = "反彈 50% 壓力" if structure.anchor.mode == "bearish_rebound" else "江恩 50% 平衡"
-    gann_part = (
-        f"{p50_label} {_format_price(gl.p50, cur)} ／ "
-        f"1×1 線 {_format_price(gl.gann_1x1_today, cur)}"
+    gann_1x1_txt = (
+        "超出區間"
+        if gl.gann_1x1_out_of_range or gl.gann_1x1_today is None
+        else _format_price(gl.gann_1x1_today, cur)
     )
+    gann_part = f"{p50_label} {_format_price(gl.p50, cur)} ／ 1×1 線 {gann_1x1_txt}"
     return f"{ai_part} ｜ {gann_part}"
 
 

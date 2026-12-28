@@ -220,8 +220,12 @@
       lines.push(
         `☰ 易經位階：${sd.iching_stage.name}（${sd.iching_stage.action_hint}）`
       );
+      const gann1x1Text =
+        sd.gann_levels.gann_1x1_out_of_range || sd.gann_levels.gann_1x1_today == null
+          ? "超出區間"
+          : `${fmtPrice(sd.gann_levels.gann_1x1_today, cur)}（${sd.gann_levels.gann_1x1_status}）`;
       lines.push(
-        `📐 江恩 50% ${fmtPrice(sd.gann_levels.p50, cur)}｜1×1 線 ${fmtPrice(sd.gann_levels.gann_1x1_today, cur)}（${sd.gann_levels.gann_1x1_status}）`
+        `📐 江恩 50% ${fmtPrice(sd.gann_levels.p50, cur)}｜1×1 線 ${gann1x1Text}`
       );
       lines.push(
         `${sd.divergence_alert.emoji} ${sd.divergence_alert.title}：${sd.divergence_alert.conclusion}`
